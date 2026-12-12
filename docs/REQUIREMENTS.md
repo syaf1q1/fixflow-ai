@@ -1,0 +1,90 @@
+# Requirements – FixFlow AI
+
+Each requirement has an ID so tests and the demo can point to it. **Priority:** M = must have, S = should have
+(cut first if time runs out, in the order given in `../FixFlow_Build_Plan.md`).
+
+## 1. Users and roles
+
+| Role | Uses | Can do |
+|---|---|---|
+| Resident | Telegram bot | Register, make complaints, send photos, check status, ask house-rule questions, apply for renovation |
+| Staff (JMB office) | Website | Monitor all tickets, approve or reject decisions, assign JMB contractors, review renovations |
+| JMB contractor | Website | See only their company's jobs, update job status (owner-appointed contractors get no login) |
+| Admin | Website | Manage staff accounts, the JMB contractor panel and registration codes |
+
+## 2. Functional requirements
+
+### Resident (Telegram bot)
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-01 | A resident registers with `/start`, their unit number and a one-time code from the management office. A code works once only. | M |
+| FR-02 | A registered resident sends a complaint as text, in Malay, English or both. | M |
+| FR-03 | A resident can attach one photo to a complaint. | S |
+| FR-04 | `/status` shows the resident their own complaints and the status of each. | M |
+| FR-05 | The resident receives the approved reply and status changes in Telegram. | M |
+| FR-06 | An unregistered Telegram user can only register; every other command is refused. | M |
+| FR-07 | Every message gets a ticket number (FF-000123) that the resident sees. | M |
+| FR-08 | `/staff FF-000123` sends one of the resident's own auto-replied tickets to staff. | M |
+| FR-09 | `/renovate` lets an owner apply for private renovation (work, contractor company, dates, workers). | M |
+
+### AI workflow
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-10 | The AI sorts each message: type (plumbing, electrical, lift, security, cleanliness, facilities, noise, renovation, other), urgency (low, normal, high, emergency), location (common area, own unit, unknown) and request type (report problem, ask rule, request permission, other). | M |
+| FR-11 | Fixed rules in code mark fire, flooding, gas leak, electric shock and someone trapped in a lift as **emergency**, whatever the AI says. Rules can only raise urgency, never lower it. | M |
+| FR-12 | House-rule questions are answered from the house rules document only, quoting the rule used. If nothing matches, the answer is "not found in house rules". | M |
+| FR-13 | The AI drafts a reply to the resident and a job note for the contractor. | M |
+| FR-14 | Each message takes one of three routes (docs/WORKFLOWS.md): **direct reply** by house rules, **JMB staff** ticket, or **needs approval**. The AI suggests the route; code decides it. | M |
+| FR-14a | Direct reply only when a house rule is quoted, urgency is low or normal, it is a rule question or an own-unit fault, and there are no inspection words (ceiling leak, water from above). | M |
+| FR-14b | Emergencies and AI failures always go to staff. Permission requests and money or legal words always need approval. Code can only make a route safer. | M |
+| FR-14c | On the staff and approval routes, the bot sends only fixed messages from code or text a staff member approved. | M |
+| FR-15 | Names, phone numbers, emails and IC numbers are removed from the text before it is sent to the AI. | M |
+| FR-16 | If the AI is slow or unavailable, the complaint is still saved and shown to staff as "not sorted". | M |
+
+### Staff and contractor website
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-20 | Staff and contractors log in with email and password; new accounts must verify their email. | M |
+| FR-21 | **Monitoring screen:** counts (open, emergency, waiting approval, overdue, auto-replied today), tabs by route, filters, and a table sorted emergencies first, then overdue, then due time. | M |
+| FR-21a | Each ticket has a due time from its urgency (emergency 1 h, high 24 h, normal 3 days, low 7 days); late tickets show as overdue. | M |
+| FR-21b | The ticket page shows the AI result, the final route with reasons, and a timeline of every event. | M |
+| FR-22 | Staff can see the AI suggestion, edit it, approve it or reject it. | M |
+| FR-23 | Staff assign a common-area ticket to a company on the JMB contractor panel, filtered by trade. | M |
+| FR-24 | A JMB contractor sees only their company's jobs and updates them (accepted, in progress, done, with a note and photo); staff verify and close. | S |
+| FR-24a | A contractor quote above the limit (mock RM 1,000) needs approval before work starts. | S |
+| FR-25 | Every view and action is recorded in an audit log. | M |
+| FR-26 | Renovation applications: code checks the dates and workers (Rules 1.2, 1.4, 1.5); the AI summarises; staff approve or reject; the bot sends a permit number. | M |
+| FR-27 | Staff can search a permit number (guardhouse check) and mark the deposit paid or refunded (no payments in the system). | S |
+
+## 3. Non-functional requirements
+
+| ID | Area | Requirement |
+|---|---|---|
+| NFR-01 | Access | Every request is checked on the server: a resident sees only their own complaints, a contractor only their own jobs. |
+| NFR-02 | Passwords | Stored hashed with bcrypt; the account locks for 15 minutes after 5 wrong tries. |
+| NFR-03 | Input | All input is validated on the server: complaint text up to 2,000 characters; photo JPEG/PNG up to 5 MB. |
+| NFR-04 | SQL | Only parameterised queries; user text is never joined into SQL. |
+| NFR-05 | Prompt injection | Complaint text is treated as data, never as instructions. A trick message must not change the type, urgency or reply. |
+| NFR-06 | Telegram | The webhook only accepts requests carrying Telegram's secret token. |
+| NFR-07 | Secrets | API keys, the bot token and database passwords live in `.env` only, never in Git. |
+| NFR-08 | Load | A request limit per resident (Redis). A Locust test records how many users the system handles. |
+| NFR-09 | Privacy | The database is not reachable from the internet. Closed complaints are deleted after 12 months (PDPA 2010). |
+| NFR-10 | Cost | Every AI call logs tokens, time and cost; the cost per complaint is reported. |
+| NFR-11 | Configurable | The AI model is chosen in `.env`, so two models can be compared without changing code. |
+
+## 4. Out of scope (for the one-week build)
+
+- The AI does not analyse photos (photos are stored for staff only).
+- One condo only; no multi-condo support.
+- No payment, booking or visitor management (renovation deposits are paid at the office and only marked as paid).
+- Owner-appointed contractors have no accounts; the JMB only gives the permit.
+- No mobile app; residents use Telegram.
+
+## 5. Acceptance: the demo must show
+
+1. A resident registers in Telegram and makes a complaint.
+2. The complaint appears on the website, sorted, with a draft reply.
+3. All three routes: a rule question is answered at once with the rule quoted; a broken corridor light becomes a
+   staff ticket assigned to a JMB contractor; a renovation application waits for approval and gets a permit.
+4. The monitoring screen shows the tickets, due times and the timeline.
+5. One hard case: an emergency ("someone stuck in the lift") jumps to the top, or a trick message has no effect.

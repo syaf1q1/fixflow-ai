@@ -1,0 +1,31 @@
+"""Due times (SLA) and queue order for the staff monitoring screen (docs/WORKFLOWS.md, section 3).
+
+The hours are mock targets for the demo. Change them here (or move them to settings) if the JMB wants others.
+"""
+
+from datetime import datetime, timedelta
+
+SLA_HOURS: dict[str, int] = {"emergency": 1, "high": 24, "normal": 72, "low": 168}
+DEFAULT_URGENCY = "normal"  # used when the AI has not sorted the ticket yet
+
+FINISHED_STATUSES = {"auto_replied", "closed", "rejected"}
+
+
+def sla_due(created_at: datetime, urgency: str | None) -> datetime:
+    hours = SLA_HOURS.get(urgency or DEFAULT_URGENCY, SLA_HOURS[DEFAULT_URGENCY])
+    return created_at + timedelta(hours=hours)
+
+
+def is_overdue(created_at: datetime, urgency: str | None, status: str, now: datetime) -> bool:
+    if status in FINISHED_STATUSES:
+        return False
+    return now > sla_due(created_at, urgency)
+
+
+def queue_sort_key(created_at: datetime, urgency: str | None, status: str, now: datetime) -> tuple:
+    """Emergencies first, then overdue tickets, then the soonest due time."""
+    return (
+        urgency != "emergency",
+        not is_overdue(created_at, urgency, status, now),
+        sla_due(created_at, urgency),
+    )

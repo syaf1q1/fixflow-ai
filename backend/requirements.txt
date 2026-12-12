@@ -1,0 +1,34 @@
+# Python 3.12+. Versions match the course projects (AI Arcade, SupportDesk) that already run on this laptop.
+# Install with:  pip install -r requirements.txt
+
+# Web API
+fastapi==0.165.1
+uvicorn==0.55.0
+pydantic==2.14.4
+email-validator==2.4.0
+python-dotenv==1.2.4
+
+# Database and cache
+SQLAlchemy==2.1.9
+psycopg[binary]==3.3.8
+psycopg-pool==3.3.3
+redis==8.2.0
+
+# Security
+bcrypt==4.2.1
+PyJWT==2.15.1
+
+# Telegram Bot API calls and HTTP
+httpx==0.29.0
+
+# AI
+langgraph==1.2.20
+langgraph-checkpoint==4.3.1
+langgraph-checkpoint-postgres==3.2.1
+langchain==1.3.18
+langchain-core==1.7.7
+langchain-openai==1.7.4
+openai==2.54.0
+
+# Testing
+pytest==9.2.0
