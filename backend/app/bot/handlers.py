@@ -107,6 +107,29 @@ MESSAGES = {
         "Permohonan {number} diterima ({start} hingga/to {end}) dan akan disemak oleh pengurusan.\n"
         "Application {number} received ({start} to {end}). The management will review it."
     ),
+    "renovate_approved": (
+        "Permohonan {number} DILULUSKAN. Nombor permit: {permit}\n"
+        "Application {number} APPROVED. Permit number: {permit}\n\n"
+        "- Waktu kerja / Working hours: Isnin-Jumaat / Mon-Fri 9am-5pm, Sabtu / Sat 9am-1pm. "
+        "Tiada kerja pada Ahad dan cuti umum / No work on Sundays and public holidays (Rule 1.1)\n"
+        "- Bayar deposit RM 1,000 di pejabat pengurusan sebelum kerja bermula / "
+        "Pay the RM 1,000 refundable deposit at the management office before work starts (Rule 1.3)\n"
+        "- Pekerja tunjuk nombor permit di pondok pengawal setiap hari / "
+        "Workers show the permit number at the guardhouse every day (Rule 1.4)\n"
+        "- Sisa binaan dibungkus dan dibuang oleh kontraktor / "
+        "Debris must be bagged and removed by your contractor (Rule 1.6)"
+    ),
+    "renovate_rejected": (
+        "Permohonan {number} tidak diluluskan. / Application {number} was not approved.\n\n{reason}"
+    ),
+    "renovate_completed": (
+        "Pemeriksaan untuk {number} selesai. Kawasan bersama telah diperiksa. / "
+        "The inspection for {number} is done: the common areas were checked."
+    ),
+    "renovate_refund": (
+        "Deposit untuk {number} akan dipulangkan. Sila hubungi pejabat pengurusan. / "
+        "The deposit for {number} will be refunded. Please contact the management office."
+    ),
     "staff_usage": (
         "Taip /staff dengan nombor tiket, contoh: /staff FF-000123\n"
         "Type /staff with the ticket number, e.g. /staff FF-000123"

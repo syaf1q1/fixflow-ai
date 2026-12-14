@@ -98,6 +98,11 @@ td.overdue, dd.overdue { color: #b42318; font-weight: 700; }
 .job-card h2 { margin: 0; }
 .job-card .action { margin-top: 14px; }
 .job-emergency { border: 2px solid #d92d20; }
+.reno-card { margin-bottom: 16px; }
+.reno-card .action, .reno-card > .buttons { margin-top: 14px; }
+.permit-check { margin-bottom: 18px; }
+.permit-check .filters { margin-bottom: 0; }
+.permit-check .ok, .permit-check .error { margin-top: 10px; }
 .timeline { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 6px; }
 .timeline .when { color: #52606d; margin-right: 8px; }
 @media (max-width: 800px) {
