@@ -210,3 +210,18 @@ def test_no_keys_or_tokens_in_tracked_files():
         content = path.read_text(encoding="utf-8", errors="ignore")
         for kind, pattern in patterns.items():
             assert not pattern.search(content), f"{kind} found in {name}"
+
+
+def test_webhook_answers_telegram_even_when_the_bot_code_fails(monkeypatch, caplog):
+    """Telegram resends anything that is not answered with 200, so a crash must not cause the same message twice."""
+
+    async def broken(update):
+        raise RuntimeError("https://api.telegram.org/bot123:SECRET/sendMessage failed")
+
+    monkeypatch.setattr(telegram_router, "handle_update", broken)
+    monkeypatch.setattr(telegram_router, "load_settings", lambda: SimpleNamespace(telegram_webhook_secret="s3cret-Value"))
+    response = TestClient(app).post("/telegram/webhook", json={"update_id": 2},
+                                    headers={"X-Telegram-Bot-Api-Secret-Token": "s3cret-Value"})
+    assert response.status_code == 200
+    assert "RuntimeError" in caplog.text
+    assert "SECRET" not in caplog.text  # only the error type is logged, never the URL with the bot token

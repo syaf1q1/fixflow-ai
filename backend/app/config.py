@@ -29,6 +29,8 @@ class Settings:
     telegram_bot_token: str
     telegram_webhook_secret: str
     jwt_secret: str
+    # The Telegram Bot API address. Only changed for the load test, which uses a fake Telegram (load_test/).
+    telegram_api_base: str = "https://api.telegram.org"
     # Website login and the "verify your email" messages. The defaults suit a laptop; Docker sets SMTP_HOST.
     web_base_url: str = "http://localhost:3000"
     smtp_host: str = "127.0.0.1"
@@ -61,6 +63,7 @@ def load_settings() -> Settings:
         telegram_bot_token=_required("TELEGRAM_BOT_TOKEN"),
         telegram_webhook_secret=_required("TELEGRAM_WEBHOOK_SECRET"),
         jwt_secret=_required("JWT_SECRET"),
+        telegram_api_base=os.getenv("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/"),
         web_base_url=os.getenv("WEB_BASE_URL", "http://localhost:3000").rstrip("/"),
         smtp_host=os.getenv("SMTP_HOST", "127.0.0.1"),
         smtp_port=int(os.getenv("SMTP_PORT", "1025")),

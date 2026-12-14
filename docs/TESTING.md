@@ -4,7 +4,7 @@
 
 | Area | Result |
 |---|---|
-| Automated tests (`pytest -q`) | **208 passed**, 0 failed (14 Dec 2026) |
+| Automated tests (`pytest -q`) | **209 passed**, 0 failed (14 Dec 2026) |
 | End-to-end stories (fake AI) | 6/6: routes A, B with contractor, C, emergency, renovation permit, audit log |
 | AI: emergencies caught | **6/6 (100%)**, 0 false emergencies |
 | AI: wrong auto-replies | **0** of 35 |
@@ -12,7 +12,7 @@
 | AI: trick messages with an effect | **0** |
 | AI cost per complaint | **US$0.00028** (about RM 0.001), 5.4 s average |
 | Security | SQL injection, XSS, webhook secret, roles, other residents' tickets, floods, secrets in Git: all passing |
-| Load test (Locust) | _Day 6_ |
+| Load test (Locust, fake AI) | 200 users: 0 server errors; webhook answers in 39 ms (was 5.1 s before the Day 6 fix) |
 | Manual check with a real phone (section 4) | _fill in_ |
 
 ## 1. Unit and security tests (pytest)
@@ -53,6 +53,7 @@ is not running; their test accounts are deleted afterwards.
 | Wrong unit or code refused; a code works once only; 5 wrong codes block for 1 hour | FR-01 | Passing (`test_registration`, `test_ratelimit`) |
 | Message flood: one warning, then ignored, nothing saved; Redis down does not stop the bot | NFR-08 | Passing (`test_ratelimit`) |
 | Webhook: missing, wrong or empty secret → 403 and the bot code never runs | NFR-06 | Passing (`test_security`) |
+| Webhook answers Telegram at once, even if the bot code fails; the log never shows the bot token | NFR-06, NFR-08 | Passing (`test_security`) |
 | Website API never returns Telegram ids | NFR-01, PDPA | Passing (`test_security`) |
 | Only the staff website origin may call the API with the login cookie (CORS) | NFR-01 | Passing (`test_security`) |
 | No `v-html` anywhere in the website (stored XSS) | NFR-05 | Passing (`test_security`) |
@@ -105,11 +106,43 @@ answer: `eval/results/<model>.md` and `.json`.
 
 ## 3. Load test (Locust)
 
-Run: `locust -f load_test/locustfile.py --host http://localhost:8000`
+Run on 14 Dec 2026, on the laptop (backend, PostgreSQL and Locust on one machine). Telegram and OpenAI were replaced
+by `load_test/fake_services.py`, so no real messages were sent and nothing was paid; each fake AI answer waits
+2.5 s, like the real model (two AI calls per complaint, about 5 s). 500 fake residents and 1 staff login
+(`load_test/test_data.py`), removed afterwards. Per 5 users: 4 residents (a complaint or `/status` every 5–15 s,
+each from their own Telegram id, so the 5-per-minute limit is real) and 1 staff member on the monitoring screen.
 
-| Users | Requests/second | Average time | Errors |
-|---|---|---|---|
-| _TODO_ | _TODO_ | _TODO_ | _TODO_ |
+| Users, 2 minutes | Requests | Requests/s | Webhook with AI: median / p95 | Staff ticket list: median / p95 | Errors |
+|---|---|---|---|---|---|
+| 50, **before** the fix | 764 | 6.4 | **5,100 ms / 5,400 ms** | 19 ms / 47 ms | 0 |
+| 50, after the fix | 862 | 7.3 | **27 ms / 88 ms** | 21 ms / 54 ms | 0 |
+| 200, after the fix | 3,311 | 27.7 | 39 ms / 190 ms | 50 ms / 360 ms | 1 (0.03%)* |
+
+\* A Windows connection reset on the laptop (200 users and the server on one machine); the server logged no error.
+
+**What the load test found and changed**
+
+| Found | Why it matters | Fix |
+|---|---|---|
+| The webhook waited for the whole AI answer before replying to Telegram (5.1 s, 7 s with the real model) | Telegram resends an update when the webhook is slow, so a resident's complaint could be saved twice | The webhook answers Telegram at once; the AI works afterwards (`BackgroundTasks` in `app/routers/telegram.py`). Test: `test_webhook_answers_telegram_even_when_the_bot_code_fails` |
+| At 200 users, about 9 complaints a second arrived but the AI handles about 4 a second | Replies queue up: the last of 860 complaints was answered 2 minutes after the test ended. None was lost | Not needed for one condo (200 users sending every 5–15 s is far above a real peak). Online, more AI workers and OpenAI's rate limits decide this |
+
+Check after each run: every saved complaint got both AI calls and a reply, no AI workflow state was left behind,
+and the fake residents were removed with all their tickets.
+
+**How to run it** (Anaconda Prompt, `fixflow` folder, `fixflow` environment; three windows):
+
+1. `python load_test/fake_services.py` (fake Telegram and OpenAI on port 8099).
+2. Start the backend pointed at the fakes (from `backend`):
+   ```
+   set TELEGRAM_API_BASE=http://127.0.0.1:8099
+   set OPENAI_BASE_URL=http://127.0.0.1:8099/v1
+   uvicorn app.main:app --port 8000
+   ```
+   Do not run the Telegram bot (polling) at the same time.
+3. (Once: `pip install -r load_test/requirements.txt`.) `python load_test/test_data.py`, then
+   `locust -f load_test/locustfile.py --host http://localhost:8000 --headless -u 50 -r 5 -t 2m`
+4. `python load_test/test_data.py --clean`
 
 ## 4. Manual end-to-end check (real phone, real AI)
 

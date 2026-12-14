@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 
 from app.config import load_settings
 from app.bot.handlers import handle_update
@@ -12,9 +12,19 @@ from app.security.telegram_auth import is_valid_telegram_secret
 router = APIRouter(prefix="/telegram", tags=["telegram"])
 logger = logging.getLogger(__name__)
 
+async def handle_safely(update: dict[str, Any]) -> None:
+    """Runs after Telegram already has its answer. Errors are logged, never sent back to Telegram."""
+    try:
+        await handle_update(update)
+    except Exception as error:  # noqa: BLE001
+        # Log the type only: Telegram errors contain the bot token in the URL.
+        logger.error("Telegram update failed: %s", type(error).__name__)
+
+
 @router.post("/webhook")
 async def webhook(
     request: Request,
+    background: BackgroundTasks,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     # 1. Check the secret token first, so fake requests never reach our code (NFR-06).
@@ -24,13 +34,7 @@ async def webhook(
     update = await request.json()
 
     # Used when FixFlow runs online. On the laptop, app/bot/polling.py calls handle_update instead.
-    try:
-        await handle_update(update)
-    except Exception as error:  # noqa: BLE001
-        # Log the type only: Telegram errors contain the bot token in the URL.
-        logger.error("Telegram update failed: %s", type(error).__name__)
-
-    _ = update
-
-    # Always answer 200 quickly, or Telegram will resend the same update.
+    # 2. Answer Telegram at once and do the work afterwards. The AI takes about 5 seconds; if the webhook waited,
+    #    Telegram would give up and send the same message again (load test, Day 6: 5.1 s -> about 0.03 s).
+    background.add_task(handle_safely, update)
     return {"ok": True}

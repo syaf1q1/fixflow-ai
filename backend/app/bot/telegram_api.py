@@ -13,7 +13,8 @@ _TIMEOUT = httpx.Timeout(10.0)
 
 
 def _url(method: str) -> str:
-    return f"https://api.telegram.org/bot{load_settings().telegram_bot_token}/{method}"
+    settings = load_settings()
+    return f"{settings.telegram_api_base}/bot{settings.telegram_bot_token}/{method}"
 
 
 async def send_message(chat_id: int, text: str) -> None:
@@ -61,7 +62,8 @@ async def download_file(file_id: str, max_bytes: int) -> bytes:
         info = response.json()["result"]
         if info.get("file_size", 0) > max_bytes:
             raise FileTooLarge
-        file_url = f"https://api.telegram.org/file/bot{load_settings().telegram_bot_token}/{info['file_path']}"
+        settings = load_settings()
+        file_url = f"{settings.telegram_api_base}/file/bot{settings.telegram_bot_token}/{info['file_path']}"
         data = bytearray()
         async with client.stream("GET", file_url) as download:
             download.raise_for_status()
