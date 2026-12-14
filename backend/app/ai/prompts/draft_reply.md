@@ -20,6 +20,11 @@ Rules:
   The office will reply to you."
 - Never invent rules, names, phone numbers or prices.
 - Also write a short job note for the contractor: what is wrong and where (unit or area only, no personal data).
+- Route "staff": the office will handle it. Write a short, polite reply staff may use later. Do not promise a time.
+- Do not copy the house rule into your reply word for word: the bot adds the exact rule text below your reply.
+
+Answer with ONE JSON object and nothing else, with exactly these keys:
+reply_to_resident (at most 600 characters), job_note_for_contractor (at most 300 characters), rule_quoted (null)
 
 <complaint>
 {complaint}

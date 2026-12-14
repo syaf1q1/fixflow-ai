@@ -21,7 +21,10 @@ Choose:
   - request_permission: asking for permission, an exception, a booking or a decision from the management
   - other
 - suggested_route:
-  - auto_reply: a rule question, or a fault inside the resident's own unit, that the house rules answer
+  - auto_reply: a question about condo rules or facilities, OR a fault inside the resident's own unit.
+    The house rules say repairs inside a unit (taps, sinks, toilets, fittings, appliances, air-conditioners,
+    wiring inside the unit) are the owner's own job, so the bot can answer these at once by quoting the rule.
+    The code checks this choice and sends anything doubtful to staff, so do not choose staff "to be safe".
   - staff: something that someone must fix, check or answer
   - approval: the management must decide (permission, exception, money, dispute between residents)
 - reason: one short sentence

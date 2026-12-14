@@ -22,7 +22,7 @@ def main() -> None:
     if not result["ai_ok"]:
         print("AI result      : no usable answer -> this complaint would go to staff as 'not_sorted'")
         return
-    for key in ("complaint_type", "ai_urgency", "location", "request_type", "suggested_route", "route_reasons"):
+    for key in ("complaint_type", "ai_urgency", "location", "request_type", "suggested_route", "ai_reason"):
         print(f"{key:15}: {result[key]}")
 
 

@@ -4,14 +4,17 @@ Fixed messages live here, in code. The bot never sends AI text unless it is an a
 house rule, or a reply that staff approved (docs/WORKFLOWS.md, section 2).
 """
 
+import asyncio
 import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import Connection, text
 
+from app.ai.rules import find_emergencies
+from app.ai.workflow import process_complaint
 from app.audit import audit
-from app.bot.telegram_api import FileTooLarge, download_file, send_message
+from app.bot.telegram_api import FileTooLarge, download_file, send_message, send_typing
 from app.config import load_settings
 from app.db import get_engine
 from app.photos import delete_photo, image_type, save_photo
@@ -269,7 +272,7 @@ def send_to_staff(conn: Connection, resident: dict[str, Any], message_text: str)
         return MESSAGES["already_with_staff"].format(ticket=ticket)
     conn.execute(
         text(
-            "UPDATE complaints SET status = 'open', route = 'staff', sla_due_at = :due, "
+            "UPDATE complaints SET status = 'open', route = 'staff', sla_due_at = :due, closed_at = NULL, "
             "route_reasons = array_append(COALESCE(route_reasons, '{}'), 'Resident asked for staff (/staff)') "
             "WHERE id = :c"
         ),
@@ -382,13 +385,16 @@ def save_complaint(conn: Connection, resident_id: int, complaint_text: str, phot
     return complaint_id
 
 
-def attach_photo(conn: Connection, resident: dict[str, Any], photo_name: str, caption: str) -> tuple[str, bool]:
+def attach_photo(conn: Connection, resident: dict[str, Any], photo_name: str, caption: str,
+                 new_complaints: list[int] | None = None) -> tuple[str, bool]:
     """FR-03. Returns (reply, photo_used). With a caption: a new complaint. Without: added to the latest one."""
     if caption:
         limit = load_settings().max_complaint_chars
         if len(caption) > limit:
             return MESSAGES["too_long"].format(limit=limit), False
         complaint_id = save_complaint(conn, resident["id"], caption, photo_name)
+        if new_complaints is not None:
+            new_complaints.append(complaint_id)
         return MESSAGES["received"].format(ticket=ticket_no(complaint_id)), True
 
     complaint_id = conn.execute(
@@ -433,8 +439,13 @@ def status_text(conn: Connection, resident: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_text: str) -> str:
-    """Decides the reply. Works only with the database, so it can be tested without Telegram."""
+def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_text: str,
+              new_complaints: list[int] | None = None) -> str:
+    """Decides the reply. Works only with the database, so it can be tested without Telegram.
+
+    When a complaint is saved, its id is added to `new_complaints`, so the caller can run the AI workflow
+    after this transaction is committed (the AI is slow, and the ticket must be saved first).
+    """
     resident = find_resident(conn, telegram_user_id)
 
     if message_text.startswith("/start"):
@@ -471,11 +482,39 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
         return MESSAGES["too_long"].format(limit=limit)
 
     complaint_id = save_complaint(conn, resident["id"], message_text)
-    # TODO (Day 3): start the AI workflow here; it picks the route and the reply.
+    if new_complaints is not None:
+        new_complaints.append(complaint_id)
     return MESSAGES["received"].format(ticket=ticket_no(complaint_id))
 
 
-async def handle_photo(message: dict[str, Any], telegram_user_id: int) -> str:
+def reply_after_ai(state: dict[str, Any], ticket: str) -> str:
+    """The message for the resident once the workflow has decided (docs/WORKFLOWS.md, section 2)."""
+    if state.get("urgency") == "emergency":
+        return MESSAGES["emergency"].format(ticket=ticket, phone=GUARDHOUSE_PHONE)
+    if state["status"] == "auto_replied":
+        # AI wording, then the exact rule text from OUR database (not from the AI), then the way to a person.
+        return (f"{state['draft_reply']}\n\n📘 {state['rule_quoted']}\n\n"
+                + MESSAGES["auto_reply_footer"].format(ticket=ticket))
+    return MESSAGES["received"].format(ticket=ticket)  # staff and approval: fixed text only
+
+
+async def run_ai_and_reply(chat_id: int, complaint_id: int, complaint_text: str) -> None:
+    """Runs the AI workflow for a saved complaint and sends the result. Emergencies are answered first."""
+    ticket = ticket_no(complaint_id)
+    told_emergency = bool(find_emergencies(complaint_text))
+    if told_emergency:  # code rules: do not make someone in danger wait for the AI
+        await send_message(chat_id, MESSAGES["emergency"].format(ticket=ticket, phone=GUARDHOUSE_PHONE))
+    else:
+        await send_typing(chat_id)
+    state = await asyncio.to_thread(process_complaint, complaint_id, complaint_text)
+    reply = reply_after_ai(state, ticket)
+    if told_emergency and state.get("urgency") == "emergency":
+        return  # already sent
+    await send_message(chat_id, reply)
+
+
+async def handle_photo(message: dict[str, Any], telegram_user_id: int,
+                       new_complaints: list[int] | None = None) -> str:
     """Checks, downloads and saves a photo, then attaches it. Returns the reply."""
     with get_engine().begin() as conn:
         resident = find_resident(conn, telegram_user_id)
@@ -493,10 +532,11 @@ async def handle_photo(message: dict[str, Any], telegram_user_id: int) -> str:
     if image_type(data) is None:
         return MESSAGES["photo_bad_type"]
 
+    caption = (message.get("caption") or "").strip()
     photo_name = save_photo(data)
     try:
         with get_engine().begin() as conn:
-            reply, used = attach_photo(conn, resident, photo_name, (message.get("caption") or "").strip())
+            reply, used = attach_photo(conn, resident, photo_name, caption, new_complaints)
     except Exception:
         delete_photo(photo_name)  # the database did not save it, so do not keep the file
         raise
@@ -521,8 +561,13 @@ async def handle_update(update: dict[str, Any]) -> None:
         await send_message(chat_id, MESSAGES["too_many"])
         return
 
+    new_complaints: list[int] = []
     if message.get("photo"):
-        await send_message(chat_id, await handle_photo(message, telegram_user_id))
+        reply = await handle_photo(message, telegram_user_id, new_complaints)
+        if new_complaints:  # a photo with a caption is a new complaint: let the AI sort it
+            await run_ai_and_reply(chat_id, new_complaints[0], (message.get("caption") or "").strip())
+        else:
+            await send_message(chat_id, reply)
         return
     if message.get("document"):
         await send_message(chat_id, MESSAGES["send_as_photo"])  # files are not accepted, only photos
@@ -532,5 +577,8 @@ async def handle_update(update: dict[str, Any]) -> None:
 
     # Database work first, in one transaction; the Telegram call happens after it is saved.
     with get_engine().begin() as conn:
-        reply = reply_for(conn, telegram_user_id, chat_id, message_text)
-    await send_message(chat_id, reply)
+        reply = reply_for(conn, telegram_user_id, chat_id, message_text, new_complaints)
+    if new_complaints:  # saved and committed; now the AI decides the route and the reply
+        await run_ai_and_reply(chat_id, new_complaints[0], message_text)
+    else:
+        await send_message(chat_id, reply)

@@ -22,6 +22,15 @@ async def send_message(chat_id: int, text: str) -> None:
         response.raise_for_status()
 
 
+async def send_typing(chat_id: int) -> None:
+    """Shows "typing..." for a few seconds while the AI works. Failing here must not stop the reply."""
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            await client.post(_url("sendChatAction"), json={"chat_id": chat_id, "action": "typing"})
+    except httpx.HTTPError:
+        pass
+
+
 async def get_updates(offset: int, wait_seconds: int = 25) -> list[dict[str, Any]]:
     """Long polling: waits up to wait_seconds for new messages. Used only by app.bot.polling (development)."""
     async with httpx.AsyncClient(timeout=httpx.Timeout(wait_seconds + 10)) as client:

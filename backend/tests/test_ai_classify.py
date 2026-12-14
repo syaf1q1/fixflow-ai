@@ -81,7 +81,7 @@ def test_valid_answer_is_used_and_logged(monkeypatch, runs):
     result = classify("Lif blok B rosak")
     assert result["ai_ok"] is True
     assert result["complaint_type"] == "lift" and result["ai_urgency"] == "high"
-    assert result["route_reasons"] == ["AI: Lift in block B is not working."]
+    assert result["ai_reason"] == "Lift in block B is not working."
     assert runs() == [("classify", 400, 50, True)]
 
 

@@ -6,18 +6,24 @@ Flow:
       staff      -> fixed acknowledgement from code, status "open" (or "not_sorted")
       approval   -> wait_for_approval (interrupt), status "waiting_approval"
 
-The approval pause uses a LangGraph interrupt with the Postgres checkpointer (same pattern as the
-SupportDesk LangGraph project). Staff approval on the website resumes the graph.
+The graph only DECIDES (route, status, texts). Saving to the database and sending Telegram messages is done
+by app/ai/workflow.py and the bot, so the graph can be tested without either.
+
+Day 3 step 4 adds the approval pause (LangGraph interrupt with the Postgres checkpointer); until then an
+approval ticket simply waits as "waiting_approval" with the AI draft for staff.
 """
 
+from functools import lru_cache
 from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
 
 from app.ai.house_rules import pick_rule
 from app.ai.llm import call_structured, load_prompt, remove_tags
 from app.ai.masking import mask_personal_data
 from app.ai.routing import decide_route
 from app.ai.rules import apply_emergency_rules
-from app.ai.schemas import Classification
+from app.ai.schemas import Classification, Draft
 
 
 class ComplaintState(TypedDict, total=False):
@@ -31,6 +37,7 @@ class ComplaintState(TypedDict, total=False):
     location: str  # common_area, own_unit, unknown
     request_type: str  # report_problem, ask_rule, request_permission, other
     suggested_route: str
+    ai_reason: str
     emergency_rules_matched: list[str]
     rule_quoted: str | None
     route: str  # final route: auto_reply, staff, approval
@@ -58,7 +65,7 @@ def classify_node(state: ComplaintState) -> ComplaintState:
         "location": result.location,
         "request_type": result.request_type,
         "suggested_route": result.suggested_route,
-        "route_reasons": [f"AI: {result.reason}"],
+        "ai_reason": result.reason,
     }
 
 
@@ -95,30 +102,63 @@ def route_node(state: ComplaintState) -> ComplaintState:
 
 
 def draft_node(state: ComplaintState) -> ComplaintState:
-    # TODO (Day 3): call the LLM with prompts/draft_reply.md (schemas.Draft).
-    #   Skip the LLM when ai_ok is False (staff write the reply themselves).
-    raise NotImplementedError
+    """AI step 3: reply wording + a job note. Skipped when the AI could not sort the complaint."""
+    if not state.get("ai_ok"):
+        return {}
+    prompt = load_prompt("draft_reply").format(
+        route=state["route"],
+        complaint_type=state.get("complaint_type", "other"),
+        urgency=state.get("urgency", "normal"),
+        location=state.get("location", "unknown"),
+        rule=state.get("rule_quoted") or "",
+        complaint=state["masked_text"],
+    )
+    draft = call_structured("draft", prompt, Draft, state.get("complaint_id"))
+    if draft is None:
+        return {}
+    return {"draft_reply": draft.reply_to_resident.strip(), "job_note": draft.job_note_for_contractor.strip()}
 
 
-def send_auto_reply_node(state: ComplaintState) -> ComplaintState:
-    # TODO (Day 3): send draft_reply via the bot + "Type /staff FF-xxxxxx to reach the office". Status "auto_replied".
-    raise NotImplementedError
-
-
-def open_staff_ticket_node(state: ComplaintState) -> ComplaintState:
-    # TODO (Day 3): send the fixed MESSAGES["received"] (or MESSAGES["emergency"]) with the ticket number.
-    #   Status "open", or "not_sorted" when ai_ok is False.
-    raise NotImplementedError
-
-
-def wait_for_approval_node(state: ComplaintState) -> ComplaintState:
-    # TODO (Day 3): interrupt(); staff approve or reject on the website; then send the approved text.
-    raise NotImplementedError
+def finish_node(state: ComplaintState) -> ComplaintState:
+    """Final status. An auto-reply needs both a quoted rule and a draft; otherwise a person takes over."""
+    route = state["route"]
+    if route == "auto_reply" and not state.get("draft_reply"):
+        return {"route": "staff", "route_reasons": state["route_reasons"] + ["auto_reply_blocked:no_draft"],
+                "status": "open"}
+    if route == "auto_reply":
+        return {"status": "auto_replied"}
+    if route == "approval":
+        return {"status": "waiting_approval"}  # step 4: pause here until staff approve
+    return {"status": "open" if state.get("ai_ok") else "not_sorted"}
 
 
 def build_graph():  # noqa: ANN201
-    # TODO (Day 3): build the StateGraph with the nodes above:
-    #   conditional edge after emergency_rules -> house_rules_node when needs_house_rules(state)
-    #   route_node -> draft_node -> conditional edge on state["route"] to the three end nodes
-    #   Postgres checkpointer for the approval interrupt.
-    raise NotImplementedError
+    graph = StateGraph(ComplaintState)
+    graph.add_node("mask", mask_node)
+    graph.add_node("classify", classify_node)
+    graph.add_node("emergency_rules", emergency_rules_node)
+    graph.add_node("house_rules", house_rules_node)
+    graph.add_node("route", route_node)
+    graph.add_node("draft", draft_node)
+    graph.add_node("finish", finish_node)
+    graph.add_edge(START, "mask")
+    graph.add_edge("mask", "classify")
+    graph.add_edge("classify", "emergency_rules")
+    graph.add_conditional_edges(
+        "emergency_rules", lambda state: "house_rules" if needs_house_rules(state) else "route",
+        ["house_rules", "route"],
+    )
+    graph.add_edge("house_rules", "route")
+    graph.add_edge("route", "draft")
+    graph.add_edge("draft", "finish")
+    graph.add_edge("finish", END)
+    return graph.compile()
+
+
+@lru_cache
+def complaint_graph():  # noqa: ANN201
+    return build_graph()
+
+
+def run_graph(complaint_id: int, complaint_text: str) -> ComplaintState:
+    return complaint_graph().invoke({"complaint_id": complaint_id, "original_text": complaint_text})
