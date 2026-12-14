@@ -1,19 +1,254 @@
 <script setup lang="ts">
 // Ticket page (FR-21b, FR-22, FR-23). Design: docs/WORKFLOWS.md, section 3.
-// TODO (Day 4):
-//   - GET /complaints/:id -> text, photo, unit/area, AI result, final route + route_reasons, draft, timeline
-//   - Routes auto_reply / approval: edit draft, Approve or Reject -> POST /complaints/:id/decision
-//   - Route staff, common area: assign a JMB panel company (filtered by trade) -> POST /complaints/:id/assign
-//   - Close after the contractor marks done -> POST /complaints/:id/close (bot tells the resident)
-//   - Timeline from complaint_events
-// Show resident text with {{ }} only. Never use v-html with resident text.
-const route = useRoute()
+// Resident text is shown with {{ }} only. Never use v-html with resident text.
 definePageMeta({ roles: ['staff', 'admin'] })
+
+interface Ticket {
+  id: number
+  ticket: string
+  text: string
+  unit: string
+  block: string
+  has_photo: boolean
+  created_at: string
+  due_at: string | null
+  overdue: boolean
+  closed_at: string | null
+  status: string
+  ai: {
+    type: string | null
+    urgency: Urgency | null
+    location: string | null
+    request_type: string | null
+    suggested_route: string | null
+    reason: string | null
+    emergency_rules: string[]
+  }
+  route: string | null
+  route_reasons: string[]
+  rule_quoted: string | null
+  draft_reply: string | null
+  job_note: string | null
+  jobs: { id: number, status: string, company: string, trade: string, contractor_note: string | null, has_photo: boolean }[]
+  timeline: { at: string, event: string, detail: string | null, by: string }[]
+}
+interface Sent { ticket: string, status: string, sent_to_resident: boolean }
+interface Company { id: number, name: string, trade: string, suggested: boolean }
+
+const route = useRoute()
+const api = useApi()
+const id = Number(route.params.id)
+const ticket = ref<Ticket | null>(null)
+const photoUrl = ref('')
+const error = ref('')
+const message = ref('')
+const busy = ref(false)
+const reply = ref('')
+const staffMessage = ref('')
+const closeNote = ref('')
+const companies = ref<Company[]>([])
+const assignTo = ref<number | null>(null)
+const assignNote = ref('')
+const jobPhotos = ref<Record<number, string>>({})
+
+const finished = computed(() => ['closed', 'rejected'].includes(ticket.value?.status ?? ''))
+const waiting = computed(() => ticket.value?.status === 'waiting_approval')
+const ACTIVE_JOBS = ['assigned', 'accepted', 'in_progress']
+// Same checks as the server (POST /complaints/:id/assign); the server decides in the end.
+const canAssign = computed(() => {
+  const t = ticket.value
+  return !!t && !finished.value && !waiting.value && t.status !== 'auto_replied'
+    && t.ai.location !== 'own_unit' && !t.jobs.some(job => ACTIVE_JOBS.includes(job.status))
+})
+
+async function load() {
+  try {
+    ticket.value = await api<Ticket>(`/complaints/${id}`)
+    if (waiting.value && !reply.value) reply.value = ticket.value.draft_reply ?? ''
+    if (ticket.value.has_photo && !photoUrl.value) {
+      // The photo is behind the staff login, so it is fetched with the cookie and shown from memory.
+      const blob = await api<Blob>(`/complaints/${id}/photo`, { responseType: 'blob' })
+      photoUrl.value = URL.createObjectURL(blob)
+    }
+    for (const job of ticket.value.jobs) {
+      if (job.has_photo) {
+        const blob = await api<Blob>(`/complaints/${id}/jobs/${job.id}/photo`, { responseType: 'blob' })
+        if (jobPhotos.value[job.id]) URL.revokeObjectURL(jobPhotos.value[job.id]!)
+        jobPhotos.value[job.id] = URL.createObjectURL(blob)
+      }
+    }
+    if (canAssign.value && !companies.value.length) {
+      companies.value = await api<Company[]>(`/complaints/${id}/companies`)
+      assignTo.value = companies.value[0]?.id ?? null
+    }
+  } catch (e) {
+    error.value = errorMessage(e, 'Could not load this ticket.')
+  }
+}
+
+async function act(label: string, path: string, body: object, confirmText?: string) {
+  if (confirmText && !window.confirm(confirmText)) return
+  busy.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    const result = await api<Sent>(`/complaints/${id}/${path}`, { method: 'POST', body })
+    message.value = `${label}. ${result.sent_to_resident ? 'The resident was told on Telegram.' : 'Saved, but the Telegram message could not be sent.'}`
+    staffMessage.value = ''
+    closeNote.value = ''
+    assignNote.value = ''
+    await load()
+  } catch (e) {
+    error.value = errorMessage(e, 'That did not work. Please try again.')
+  } finally {
+    busy.value = false
+  }
+}
+
+const approve = () => act('Approved', 'decision', { approve: true, reply: reply.value },
+  'Send this reply to the resident and approve the request?')
+const reject = () => act('Rejected', 'decision', { approve: false, reply: reply.value },
+  'Send this reply to the resident and reject the request?')
+const sendMessage = () => act('Message sent', 'message', { text: staffMessage.value })
+const assign = () => act('Contractor assigned', 'assign', { company_id: assignTo.value, note: assignNote.value || null })
+const close = () => act('Ticket closed', 'close', { note: closeNote.value || null },
+  'Close this ticket? The resident will be told.')
+
+onMounted(load)
+onBeforeUnmount(() => {
+  if (photoUrl.value) URL.revokeObjectURL(photoUrl.value)
+  Object.values(jobPhotos.value).forEach(url => URL.revokeObjectURL(url))
+})
 </script>
 
 <template>
-  <section>
-    <h1>Ticket FF-{{ String(route.params.id).padStart(6, '0') }}</h1>
-    <p>TODO: AI result, route reasons, draft editor, approve/reject, assign contractor, timeline.</p>
+  <section class="ticket-page">
+    <p><NuxtLink to="/">← All tickets</NuxtLink></p>
+    <p v-if="error" class="error">{{ error }}</p>
+    <p v-if="message" class="ok">{{ message }}</p>
+
+    <template v-if="ticket">
+      <header class="ticket-head">
+        <h1>{{ ticket.ticket }}</h1>
+        <span class="chip" :class="`u-${ticket.ai.urgency}`">{{ ticket.ai.urgency ?? 'not sorted' }}</span>
+        <span class="chip status">{{ STATUS_LABELS[ticket.status] ?? ticket.status }}</span>
+        <span v-if="ticket.overdue" class="chip u-emergency">OVERDUE</span>
+      </header>
+
+      <div class="grid">
+        <div class="card">
+          <h2>Complaint</h2>
+          <p class="complaint-text">{{ ticket.text }}</p>
+          <img v-if="photoUrl" :src="photoUrl" alt="Photo sent by the resident" class="photo">
+          <dl class="facts">
+            <dt>Unit</dt><dd>{{ ticket.unit }} (Block {{ ticket.block }})</dd>
+            <dt>Received</dt><dd>{{ malaysiaTime(ticket.created_at) }}</dd>
+            <dt>Due</dt><dd :class="{ overdue: ticket.overdue }">{{ ticket.overdue ? 'OVERDUE – ' : '' }}{{ malaysiaTime(ticket.due_at) }}</dd>
+            <dt v-if="ticket.closed_at">Closed</dt><dd v-if="ticket.closed_at">{{ malaysiaTime(ticket.closed_at) }}</dd>
+          </dl>
+        </div>
+
+        <div class="card">
+          <h2>AI result and route</h2>
+          <dl class="facts">
+            <dt>Type</dt><dd>{{ ticket.ai.type ?? '–' }}</dd>
+            <dt>Location</dt><dd>{{ ticket.ai.location ? LOCATION_LABELS[ticket.ai.location] : '–' }}</dd>
+            <dt>Request</dt><dd>{{ ticket.ai.request_type ?? '–' }}</dd>
+            <dt>AI suggested</dt><dd>{{ ticket.ai.suggested_route ? ROUTE_LABELS[ticket.ai.suggested_route] : '–' }}</dd>
+            <dt>Final route</dt><dd><strong>{{ ticket.route ? ROUTE_LABELS[ticket.route] : '–' }}</strong> (decided by code)</dd>
+            <dt>AI reason</dt><dd>{{ ticket.ai.reason ?? '–' }}</dd>
+            <dt v-if="ticket.ai.emergency_rules.length">Emergency rules</dt>
+            <dd v-if="ticket.ai.emergency_rules.length">{{ ticket.ai.emergency_rules.join(', ') }}</dd>
+          </dl>
+          <template v-if="ticket.route_reasons.length">
+            <h3>Why this route</h3>
+            <ul class="reasons">
+              <li v-for="r in ticket.route_reasons" :key="r">{{ reasonLabel(r) }}</li>
+            </ul>
+          </template>
+          <p v-if="ticket.rule_quoted" class="rule">📘 {{ ticket.rule_quoted }}</p>
+          <p v-if="ticket.job_note" class="hint">Job note: {{ ticket.job_note }}</p>
+        </div>
+      </div>
+
+      <div v-if="waiting" class="card action">
+        <h2>Decision needed</h2>
+        <p class="hint">The AI wrote this draft. Edit it, then approve or reject. Only this text is sent to the resident.</p>
+        <textarea v-model="reply" rows="5" maxlength="1000" aria-label="Reply to the resident" />
+        <div class="buttons">
+          <button type="button" :disabled="busy || !reply.trim()" @click="approve">Approve and send</button>
+          <button type="button" class="danger-button" :disabled="busy || !reply.trim()" @click="reject">Reject and send</button>
+        </div>
+      </div>
+
+      <div v-else-if="ticket.status === 'auto_replied'" class="card">
+        <h2>Sent automatically</h2>
+        <p class="sent">{{ ticket.draft_reply }}</p>
+        <p class="hint">The resident can type /staff {{ ticket.ticket }} if this did not help.</p>
+      </div>
+
+      <div v-else-if="ticket.draft_reply && ['approved', 'rejected'].includes(ticket.status)" class="card">
+        <h2>Reply sent ({{ ticket.status }} by staff)</h2>
+        <p class="sent">{{ ticket.draft_reply }}</p>
+      </div>
+
+      <div v-else-if="ticket.draft_reply && !finished" class="card">
+        <h2>AI draft (not sent)</h2>
+        <p class="hint">Suggested wording only. Use it in "Message the resident" if it helps.</p>
+        <p class="sent">{{ ticket.draft_reply }}</p>
+      </div>
+
+      <form v-if="canAssign" class="card action" @submit.prevent="assign">
+        <h2>Send a JMB panel contractor</h2>
+        <p class="hint">Common-area work only. Companies for this type of problem are listed first (★).</p>
+        <select v-model="assignTo" aria-label="Contractor company" required>
+          <option v-for="c in companies" :key="c.id" :value="c.id">
+            {{ c.suggested ? '★ ' : '' }}{{ c.name }} ({{ c.trade }})
+          </option>
+        </select>
+        <textarea v-model="assignNote" rows="2" maxlength="500" placeholder="Job note for the contractor (optional)" aria-label="Job note" />
+        <button type="submit" :disabled="busy || !assignTo">Assign contractor</button>
+      </form>
+      <p v-else-if="ticket.ai.location === 'own_unit' && !finished" class="hint">
+        Inside the unit: the owner's own contractor does this work (Rule 7.1), so no JMB contractor is assigned.
+      </p>
+
+      <div v-if="!finished && !waiting" class="grid">
+        <form class="card action" @submit.prevent="sendMessage">
+          <h2>Message the resident</h2>
+          <textarea v-model="staffMessage" rows="4" maxlength="1000" aria-label="Message to the resident" />
+          <button type="submit" :disabled="busy || !staffMessage.trim()">Send on Telegram</button>
+        </form>
+        <form class="card action" @submit.prevent="close">
+          <h2>Close the ticket</h2>
+          <p class="hint">After the work is checked. The resident is told; the note is optional.</p>
+          <textarea v-model="closeNote" rows="2" maxlength="1000" aria-label="Note for the resident" />
+          <button type="submit" :disabled="busy">Close ticket</button>
+        </form>
+      </div>
+
+      <div v-if="ticket.jobs.length" class="card">
+        <h2>Contractor jobs</h2>
+        <div v-for="job in ticket.jobs" :key="job.id" class="job-line">
+          <p>
+            <strong>{{ job.company }}</strong> ({{ job.trade }}) – {{ JOB_LABELS[job.status] ?? job.status }}
+          </p>
+          <p v-if="job.contractor_note" class="sent">{{ job.contractor_note }}</p>
+          <img v-if="jobPhotos[job.id]" :src="jobPhotos[job.id]" alt="Photo of the finished work" class="photo">
+          <p v-if="job.status === 'done'" class="hint">Check the work, then close the ticket.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Timeline</h2>
+        <ol class="timeline">
+          <li v-for="(item, index) in ticket.timeline" :key="index">
+            <span class="when">{{ malaysiaTime(item.at) }}</span>
+            <strong>{{ item.event.replaceAll('_', ' ') }}</strong> by {{ item.by }}
+            <span v-if="item.detail" class="hint"> – {{ item.detail }}</span>
+          </li>
+        </ol>
+      </div>
+    </template>
   </section>
 </template>

@@ -185,7 +185,8 @@ def get_complaint(
     ).all()
     jobs = conn.execute(
         text(
-            "SELECT j.id, j.status, j.contractor_note, j.updated_at, cc.name AS company, cc.trade "
+            "SELECT j.id, j.status, j.contractor_note, j.updated_at, j.photo_path IS NOT NULL AS has_photo, "
+            "cc.name AS company, cc.trade "
             "FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id WHERE j.complaint_id = :c ORDER BY j.id"
         ),
         {"c": complaint_id},
@@ -368,8 +369,93 @@ async def decide_complaint(complaint_id: int, body: DecisionIn, user: CurrentUse
     return SentOut(ticket=ticket, status=result.status, sent_to_resident=sent)
 
 
+# ---- JMB panel contractors (docs/WORKFLOWS.md 4.1) ----
+
+# Which panel trade normally fixes each complaint type. Staff can still pick any active company.
+TRADE_FOR_TYPE = {"plumbing": "plumbing", "electrical": "electrical", "lift": "lift",
+                  "cleanliness": "cleaning", "security": "security"}
+ACTIVE_JOB_STATUSES = ("assigned", "accepted", "in_progress")
+# A contractor can only be sent to tickets that are still being handled by the office.
+CANNOT_ASSIGN = {"closed": "This ticket is closed.", "rejected": "This ticket is closed.",
+                 "auto_replied": "This ticket was answered automatically.",
+                 "waiting_approval": "Approve or reject this ticket first."}
+
+
+@router.get("/{complaint_id}/companies")
+def panel_companies(complaint_id: int, conn: Connection = Depends(get_db)) -> list[dict[str, Any]]:
+    """Active JMB panel companies, the ones for this ticket's trade first."""
+    row = _load(conn, complaint_id)
+    trade = TRADE_FOR_TYPE.get(row["complaint_type"] or "", "general")
+    companies = conn.execute(
+        text("SELECT id, name, trade FROM contractor_companies WHERE active ORDER BY (trade = :t) DESC, name"),
+        {"t": trade},
+    ).mappings().all()
+    return [{**company, "suggested": company["trade"] == trade} for company in companies]
+
+
+class AssignIn(BaseModel):
+    company_id: int
+    note: str | None = Field(default=None, max_length=500, description="Job note for the contractor (optional)")
+
+
+def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> tuple[int, str]:
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT c.status, c.location, r.telegram_chat_id FROM complaints c "
+                 "JOIN residents r ON r.id = c.resident_id WHERE c.id = :c FOR UPDATE OF c"),
+            {"c": complaint_id},
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Ticket not found.")
+        if row.status in CANNOT_ASSIGN:
+            raise HTTPException(status_code=409, detail=CANNOT_ASSIGN[row.status])
+        if row.location == "own_unit":
+            # Inside a unit is the owner's job, with their own contractor (Rule 7.1, WORKFLOWS.md 4.2).
+            raise HTTPException(status_code=409, detail="Work inside a unit is the owner's job, not the JMB panel's.")
+        busy = conn.execute(
+            text("SELECT count(*) FROM jobs WHERE complaint_id = :c AND status = ANY(:a)"),
+            {"c": complaint_id, "a": list(ACTIVE_JOB_STATUSES)},
+        ).scalar_one()
+        if busy:
+            raise HTTPException(status_code=409, detail="A contractor is already working on this ticket.")
+        company = conn.execute(
+            text("SELECT name FROM contractor_companies WHERE id = :id AND active"), {"id": body.company_id}
+        ).scalar()
+        if company is None:
+            raise HTTPException(status_code=422, detail="Pick an active company from the JMB panel.")
+        conn.execute(
+            text("INSERT INTO jobs (complaint_id, company_id, assigned_by) VALUES (:c, :co, :u)"),
+            {"c": complaint_id, "co": body.company_id, "u": user.id},
+        )
+        note = (body.note or "").strip()
+        conn.execute(
+            text("UPDATE complaints SET status = 'assigned', job_note = COALESCE(:n, job_note) WHERE id = :c"),
+            {"c": complaint_id, "n": note or None},
+        )
+        _record(conn, complaint_id, user, "assigned", company)
+        return row.telegram_chat_id, company
+
+
 @router.post("/{complaint_id}/assign")
-def assign(complaint_id: int) -> None:
-    # TODO (Day 4, step 3): staff only. Create a job for a JMB panel company (contractor_companies, active only).
-    #   Common-area tickets only; own-unit work is the owner's own contractor (docs/WORKFLOWS.md 4.2).
-    raise HTTPException(status_code=501, detail="Not built yet")
+async def assign(complaint_id: int, body: AssignIn, user: CurrentUser = Depends(staff_only)) -> SentOut:
+    """Send a JMB panel company to a common-area problem. The bot tells the resident who is coming."""
+    chat_id, company = await run_in_threadpool(_assign, complaint_id, user, body)
+    ticket = ticket_no(complaint_id)
+    message = MESSAGES["assigned"].format(ticket=ticket, company=company)
+    return SentOut(ticket=ticket, status="assigned", sent_to_resident=await _tell_resident(chat_id, message, ticket))
+
+
+@router.get("/{complaint_id}/jobs/{job_id}/photo")
+def job_photo(
+    complaint_id: int, job_id: int, conn: Connection = Depends(get_db), user: CurrentUser = Depends(staff_only)
+) -> FileResponse:
+    """The contractor's "work done" photo, for staff checking the work before closing."""
+    photo = conn.execute(
+        text("SELECT photo_path FROM jobs WHERE id = :j AND complaint_id = :c"), {"j": job_id, "c": complaint_id}
+    ).scalar()
+    path = UPLOAD_DIR / Path(photo or "").name
+    if not photo or not path.is_file():
+        raise HTTPException(status_code=404, detail="No photo for this job.")
+    audit(conn, user.role, user.id, "view_job_photo", f"job:{job_id}")
+    media = "image/png" if path.suffix == ".png" else "image/jpeg"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, no-store"})

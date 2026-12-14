@@ -1,27 +1,180 @@
-"""JMB contractor jobs (FR-24). A contractor only ever sees their own company's jobs (NFR-01)."""
+"""JMB contractor jobs (FR-24). Design: docs/WORKFLOWS.md 4.1.
 
-from fastapi import APIRouter, Depends, HTTPException
+A contractor only ever sees their own company's jobs (NFR-01): the company comes from the login, never from the
+request, and a job of another company answers 404 as if it did not exist.
+Contractors see the unit, the area and the job note only: never the resident's name, Telegram id or own words (PDPA).
+"""
 
-from app.deps import require_roles
+import logging
+from typing import Any, Literal
 
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+from sqlalchemy import Connection, text
+
+from app import photos
+from app.audit import audit
+from app.bot.handlers import MESSAGES, ticket_no
+from app.bot.telegram_api import send_message
+from app.config import load_settings
+from app.db import get_db, get_engine
+from app.deps import CurrentUser, require_roles
+
+logger = logging.getLogger(__name__)
+
+contractor_only = require_roles("contractor")
 # Every route in this file is for JMB contractors only (checked on the server, NFR-01).
-router = APIRouter(
-    prefix="/jobs",
-    tags=["jobs"],
-    dependencies=[Depends(require_roles("contractor"))],
-)
+router = APIRouter(prefix="/jobs", tags=["jobs"], dependencies=[Depends(contractor_only)])
+
+# The only steps a contractor may take, in this order. "verified" is set by staff when they close the ticket.
+NEXT_STEP = {"assigned": "accepted", "accepted": "in_progress", "in_progress": "done"}
+# What the ticket shows when the job moves on, and what the bot tells the resident.
+TICKET_STATUS = {"accepted": "assigned", "in_progress": "in_progress", "done": "done"}
+BOT_MESSAGE = {"in_progress": "job_in_progress", "done": "job_done"}
+FINISHED_TICKET = ("closed", "rejected")
+
+_JOBS_SQL = """
+SELECT j.id, j.complaint_id, j.status, j.contractor_note, j.photo_path IS NOT NULL AS has_photo, j.updated_at,
+       c.complaint_type, c.urgency, c.location, c.job_note, c.created_at, u.unit_no, u.block
+FROM jobs j
+JOIN complaints c ON c.id = j.complaint_id
+JOIN residents r ON r.id = c.resident_id
+JOIN units u ON u.id = r.unit_id
+WHERE j.company_id = :company
+ORDER BY (j.status IN ('done', 'verified')), j.id DESC
+LIMIT 100
+"""
+
+
+def _company(user: CurrentUser) -> int:
+    if user.company_id is None:  # a contractor login must belong to a panel company
+        raise HTTPException(status_code=403, detail="This login is not linked to a company.")
+    return user.company_id
 
 
 @router.get("")
-def my_jobs() -> None:
-    # TODO (Day 4): contractor only. WHERE company_id = :current_user_company_id
-    #   (taken from the login, never from the request). Return unit/area and job note only.
-    raise HTTPException(status_code=501, detail="Not built yet")
+def my_jobs(conn: Connection = Depends(get_db), user: CurrentUser = Depends(contractor_only)) -> list[dict[str, Any]]:
+    """This contractor company's jobs: open ones first."""
+    rows = conn.execute(text(_JOBS_SQL), {"company": _company(user)}).mappings().all()
+    return [
+        {
+            "id": r["id"],
+            "ticket": ticket_no(r["complaint_id"]),
+            "status": r["status"],
+            "next_step": NEXT_STEP.get(r["status"]),
+            "type": r["complaint_type"],
+            "urgency": r["urgency"],
+            "where": f"{r['unit_no']} (Block {r['block']})"
+                     + (" – common area" if r["location"] == "common_area" else ""),
+            "job_note": r["job_note"],
+            "contractor_note": r["contractor_note"],
+            "has_photo": r["has_photo"],
+            "reported_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
+
+
+class StepIn(BaseModel):
+    status: Literal["accepted", "in_progress", "done"]
+    note: str | None = Field(default=None, max_length=1000, description="Needed for done: what was fixed")
+
+
+class StepOut(BaseModel):
+    ticket: str
+    status: str
+    sent_to_resident: bool
+
+
+def _own_job(conn: Connection, job_id: int, company_id: int) -> Any:
+    """The job, locked, only if it belongs to this company. Another company's job looks like it does not exist."""
+    row = conn.execute(
+        text("SELECT j.id, j.status, j.complaint_id, c.status AS ticket_status, r.telegram_chat_id, cc.name "
+             "FROM jobs j JOIN complaints c ON c.id = j.complaint_id JOIN residents r ON r.id = c.resident_id "
+             "JOIN contractor_companies cc ON cc.id = j.company_id "
+             "WHERE j.id = :j AND j.company_id = :co FOR UPDATE OF j, c"),
+        {"j": job_id, "co": company_id},
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if row.ticket_status in FINISHED_TICKET:
+        raise HTTPException(status_code=409, detail="This ticket is already closed.")
+    return row
+
+
+def _step(job_id: int, user: CurrentUser, body: StepIn) -> Any:
+    note = (body.note or "").strip() or None
+    if body.status == "done" and not note:
+        raise HTTPException(status_code=422, detail="Write what was fixed before marking the job done.")
+    with get_engine().begin() as conn:
+        job = _own_job(conn, job_id, _company(user))
+        if NEXT_STEP.get(job.status) != body.status:
+            raise HTTPException(status_code=409, detail=f"This job is '{job.status}': it cannot go to '{body.status}'.")
+        conn.execute(
+            text("UPDATE jobs SET status = :s, contractor_note = COALESCE(:n, contractor_note), updated_at = now() "
+                 "WHERE id = :j"),
+            {"s": body.status, "n": note, "j": job_id},
+        )
+        conn.execute(text("UPDATE complaints SET status = :s WHERE id = :c"),
+                     {"s": TICKET_STATUS[body.status], "c": job.complaint_id})
+        conn.execute(
+            text("INSERT INTO complaint_events (complaint_id, actor_type, actor_id, event, detail) "
+                 "VALUES (:c, 'contractor', :u, :e, :d)"),
+            {"c": job.complaint_id, "u": user.id, "e": f"job_{body.status}", "d": note},
+        )
+        audit(conn, "contractor", user.id, f"job_{body.status}", f"job:{job_id}")
+        return job
 
 
 @router.post("/{job_id}/status")
-def update_status(job_id: int) -> None:
-    # TODO (Day 4): check the job belongs to the current contractor's company; allowed steps only:
-    #   assigned -> accepted -> in_progress -> done. Tell the resident through the bot.
-    #   (Should have) a quote above the limit waits for approval before in_progress.
-    raise HTTPException(status_code=501, detail="Not built yet")
+async def update_status(job_id: int, body: StepIn, user: CurrentUser = Depends(contractor_only)) -> StepOut:
+    """Accept -> in progress -> done (with a note). The bot tells the resident when work starts and ends."""
+    job = await run_in_threadpool(_step, job_id, user, body)
+    ticket = ticket_no(job.complaint_id)
+    sent = False
+    if body.status in BOT_MESSAGE:
+        try:
+            await send_message(job.telegram_chat_id, MESSAGES[BOT_MESSAGE[body.status]].format(ticket=ticket,
+                                                                                               company=job.name))
+            sent = True
+        except httpx.HTTPError as error:
+            logger.warning("Message for %s not sent: %s", ticket, type(error).__name__)
+    return StepOut(ticket=ticket, status=body.status, sent_to_resident=sent)
+
+
+def _save_job_photo(job_id: int, user: CurrentUser, data: bytes) -> None:
+    if photos.image_type(data) is None:
+        raise HTTPException(status_code=415, detail="Send a JPEG or PNG photo.")
+    with get_engine().begin() as conn:
+        job = _own_job(conn, job_id, _company(user))
+        if job.status not in ("in_progress", "done"):
+            raise HTTPException(status_code=409, detail="Add the photo when the work has started.")
+        old = conn.execute(text("SELECT photo_path FROM jobs WHERE id = :j"), {"j": job_id}).scalar()
+        name = photos.save_photo(data)
+        try:
+            conn.execute(text("UPDATE jobs SET photo_path = :p, updated_at = now() WHERE id = :j"),
+                         {"p": name, "j": job_id})
+            audit(conn, "contractor", user.id, "job_photo", f"job:{job_id}")
+        except Exception:
+            photos.delete_photo(name)  # not saved: do not leave the file behind
+            raise
+    if old:
+        photos.delete_photo(old)  # only after the new photo is saved
+
+
+@router.post("/{job_id}/photo", status_code=204)
+async def upload_photo(job_id: int, request: Request, user: CurrentUser = Depends(contractor_only)) -> None:
+    """A "work done" photo, sent as the raw image (Content-Type image/jpeg or image/png), at most 5 MB.
+    The type is checked from the file's first bytes and the file gets a random name (app/photos.py)."""
+    limit = load_settings().max_photo_bytes
+    if int(request.headers.get("content-length") or 0) > limit:
+        raise HTTPException(status_code=413, detail="The photo is too big (5 MB at most).")
+    data = b""
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > limit:
+            raise HTTPException(status_code=413, detail="The photo is too big (5 MB at most).")
+    await run_in_threadpool(_save_job_photo, job_id, user, data)

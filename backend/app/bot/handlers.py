@@ -58,6 +58,18 @@ MESSAGES = {
     "decision": (
         "Jawapan pengurusan untuk {ticket} / Management reply for {ticket}:\n\n{reply}"
     ),
+    "assigned": (
+        "Kontraktor {company} telah dilantik untuk {ticket}. Kami akan maklumkan bila kerja bermula.\n"
+        "{company} has been assigned to {ticket}. We will tell you when the work starts."
+    ),
+    "job_in_progress": (
+        "Kerja untuk {ticket} sedang dijalankan oleh {company}.\n"
+        "{company} has started work on {ticket}."
+    ),
+    "job_done": (
+        "{company} telah menyiapkan kerja untuk {ticket}. Pejabat akan memeriksa dan menutup tiket.\n"
+        "{company} has finished the work on {ticket}. The office will check it and close the ticket."
+    ),
     "closed": (
         "Tiket {ticket} telah ditutup oleh pejabat pengurusan. / Ticket {ticket} has been closed by the management office."
     ),
