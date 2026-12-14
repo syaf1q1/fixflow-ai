@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 
 from app import ratelimit
 from app.ai import graph, house_rules
+from app.ai.checkpoint import postgres_saver, thread_config
 from app.ai.schemas import Classification, Draft
 from app.bot import handlers
 from app.bot.handlers import GUARDHOUSE_PHONE, MESSAGES
@@ -49,6 +50,8 @@ class FakeAI:
 
 def clean(conn):
     mine = "SELECT c.id FROM complaints c JOIN residents r ON r.id = c.resident_id WHERE r.telegram_user_id = :t"
+    for complaint_id in conn.execute(text(mine), {"t": RESIDENT}).scalars():  # paused approvals
+        postgres_saver().delete_thread(thread_config(complaint_id)["configurable"]["thread_id"])
     conn.execute(text(f"DELETE FROM complaint_events WHERE complaint_id IN ({mine})"), {"t": RESIDENT})
     conn.execute(text(f"DELETE FROM audit_log WHERE target IN (SELECT 'complaint:' || id FROM ({mine}) x)"),
                  {"t": RESIDENT})

@@ -9,15 +9,20 @@ Flow:
 The graph only DECIDES (route, status, texts). Saving to the database and sending Telegram messages is done
 by app/ai/workflow.py and the bot, so the graph can be tested without either.
 
-Day 3 step 4 adds the approval pause (LangGraph interrupt with the Postgres checkpointer); until then an
-approval ticket simply waits as "waiting_approval" with the AI draft for staff.
+Approval route (step 4): the graph PAUSES in wait_for_approval (LangGraph interrupt). The paused state is kept
+in Postgres (app/ai/checkpoint.py), so it survives a restart. When staff approve or reject on the website,
+app/ai/workflow.decide() resumes the graph with their decision and the (possibly edited) reply.
 """
 
+import uuid
 from functools import lru_cache
 from typing import TypedDict
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
+from app.ai.checkpoint import postgres_saver, thread_config
 from app.ai.house_rules import pick_rule
 from app.ai.llm import call_structured, load_prompt, remove_tags
 from app.ai.masking import mask_personal_data
@@ -45,6 +50,8 @@ class ComplaintState(TypedDict, total=False):
     draft_reply: str
     job_note: str
     status: str  # new, not_sorted, auto_replied, open, waiting_approval, ...
+    final_reply: str  # approval route: the text staff approved, sent to the resident
+    decided_by: int  # approval route: staff_users.id
 
 
 def mask_node(state: ComplaintState) -> ComplaintState:
@@ -132,7 +139,17 @@ def finish_node(state: ComplaintState) -> ComplaintState:
     return {"status": "open" if state.get("ai_ok") else "not_sorted"}
 
 
-def build_graph():  # noqa: ANN201
+def wait_for_approval_node(state: ComplaintState) -> ComplaintState:
+    """Pauses here until staff decide. `interrupt` returns what workflow.decide() resumes with."""
+    decision = interrupt({"complaint_id": state.get("complaint_id"), "draft_reply": state.get("draft_reply")})
+    return {
+        "status": "approved" if decision["approve"] else "rejected",
+        "final_reply": decision["reply"],
+        "decided_by": decision["staff_id"],
+    }
+
+
+def build_graph(checkpointer=None):  # noqa: ANN001, ANN201
     graph = StateGraph(ComplaintState)
     graph.add_node("mask", mask_node)
     graph.add_node("classify", classify_node)
@@ -141,6 +158,7 @@ def build_graph():  # noqa: ANN201
     graph.add_node("route", route_node)
     graph.add_node("draft", draft_node)
     graph.add_node("finish", finish_node)
+    graph.add_node("wait_for_approval", wait_for_approval_node)
     graph.add_edge(START, "mask")
     graph.add_edge("mask", "classify")
     graph.add_edge("classify", "emergency_rules")
@@ -151,14 +169,34 @@ def build_graph():  # noqa: ANN201
     graph.add_edge("house_rules", "route")
     graph.add_edge("route", "draft")
     graph.add_edge("draft", "finish")
-    graph.add_edge("finish", END)
-    return graph.compile()
+    graph.add_conditional_edges(
+        "finish", lambda state: "wait_for_approval" if state["status"] == "waiting_approval" else END,
+        ["wait_for_approval", END],
+    )
+    graph.add_edge("wait_for_approval", END)
+    return graph.compile(checkpointer=checkpointer)
 
 
 @lru_cache
 def complaint_graph():  # noqa: ANN201
-    return build_graph()
+    """The graph used by the bot: paused approvals are kept in Postgres."""
+    return build_graph(postgres_saver())
 
 
-def run_graph(complaint_id: int, complaint_text: str) -> ComplaintState:
-    return complaint_graph().invoke({"complaint_id": complaint_id, "original_text": complaint_text})
+@lru_cache
+def trial_graph():  # noqa: ANN201
+    """For try scripts and the test set (no real ticket): paused approvals are kept in memory only."""
+    return build_graph(InMemorySaver())
+
+
+def run_graph(complaint_id: int | None, complaint_text: str) -> ComplaintState:
+    """Runs until the end, or until the approval pause. Finished workflows are removed from the checkpoint store."""
+    start = {"complaint_id": complaint_id, "original_text": complaint_text}
+    if complaint_id is None:
+        return trial_graph().invoke(start, {"configurable": {"thread_id": f"trial-{uuid.uuid4()}"}})
+    config = thread_config(complaint_id)
+    state = complaint_graph().invoke(start, config)
+    if state.get("status") != "waiting_approval":
+        postgres_saver().delete_thread(config["configurable"]["thread_id"])  # nothing to resume
+    state.pop("__interrupt__", None)
+    return state

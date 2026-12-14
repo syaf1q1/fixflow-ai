@@ -4,12 +4,16 @@ The bot calls process_complaint() AFTER the complaint is saved, so nothing is lo
 down or crashes: in that case the ticket is marked "not_sorted" and staff handle it (FR-16).
 """
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from langgraph.types import Command
 from sqlalchemy import text
 
-from app.ai.graph import run_graph
+from app.ai.checkpoint import postgres_saver, thread_config
+from app.ai.graph import complaint_graph, run_graph
+from app.audit import audit
 from app.ai.rules import find_emergencies
 from app.db import get_engine
 from app.sla import sla_due
@@ -83,3 +87,63 @@ def process_complaint(complaint_id: int, complaint_text: str) -> dict[str, Any]:
         state = fallback_state(complaint_text)
     save_result(complaint_id, state)
     return state
+
+
+class DecisionError(Exception):
+    """The ticket cannot be decided (not found, or not waiting for approval)."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@dataclass(frozen=True)
+class Decision:
+    complaint_id: int
+    chat_id: int
+    status: str  # approved or rejected
+    reply: str
+
+
+def decide(complaint_id: int, staff_id: int, approve: bool, reply: str) -> Decision:
+    """Staff approve or reject an approval ticket. Resumes the paused graph, then saves the decision.
+
+    The caller sends `reply` to the resident (only text a person approved is ever sent on this route).
+    """
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text(
+                "SELECT c.status, r.telegram_chat_id FROM complaints c JOIN residents r ON r.id = c.resident_id "
+                "WHERE c.id = :c FOR UPDATE OF c"  # two staff clicking at once: the second one waits, then fails
+            ),
+            {"c": complaint_id},
+        ).first()
+        if row is None:
+            raise DecisionError(404, "Ticket not found.")
+        if row.status != "waiting_approval":
+            raise DecisionError(409, "This ticket is not waiting for approval.")
+
+        config = thread_config(complaint_id)
+        decision = {"approve": approve, "reply": reply, "staff_id": staff_id}
+        if postgres_saver().get_tuple(config) is not None:
+            state = complaint_graph().invoke(Command(resume=decision), config)
+            status = state["status"]
+            postgres_saver().delete_thread(config["configurable"]["thread_id"])
+        else:  # e.g. a ticket made before step 4: nothing paused, decide in the database only
+            status = "approved" if approve else "rejected"
+
+        conn.execute(
+            text(
+                "UPDATE complaints SET status = :s, draft_reply = :reply, approved_by = :staff, "
+                "closed_at = CASE WHEN :rejected THEN now() ELSE NULL END, sla_due_at = "
+                "CASE WHEN :rejected THEN NULL ELSE sla_due_at END WHERE id = :c"
+            ),
+            {"s": status, "reply": reply, "staff": staff_id, "c": complaint_id, "rejected": status == "rejected"},
+        )
+        conn.execute(
+            text("INSERT INTO complaint_events (complaint_id, actor_type, actor_id, event, detail) "
+                 "VALUES (:c, 'staff', :staff, :e, :d)"),
+            {"c": complaint_id, "staff": staff_id, "e": status, "d": reply[:200]},
+        )
+        audit(conn, "staff", staff_id, f"{'approve' if approve else 'reject'}_complaint", f"complaint:{complaint_id}")
+    return Decision(complaint_id, row.telegram_chat_id, status, reply)

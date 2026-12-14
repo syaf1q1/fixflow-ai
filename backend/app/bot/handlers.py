@@ -55,6 +55,9 @@ MESSAGES = {
         "KECEMASAN {ticket}: pejabat telah dimaklumkan. Hubungi pondok pengawal sekarang: {phone}\n"
         "EMERGENCY {ticket}: the office has been told. Call the guardhouse now: {phone}"
     ),
+    "decision": (
+        "Jawapan pengurusan untuk {ticket} / Management reply for {ticket}:\n\n{reply}"
+    ),
     "auto_reply_footer": (
         "Bukan jawapan yang anda perlukan? Taip /staff {ticket}\n"
         "Not what you need? Type /staff {ticket} to reach the office."
