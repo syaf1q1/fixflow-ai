@@ -80,6 +80,13 @@ For problems someone has to go and fix or check.
 - If the AI fails or is down, the ticket goes here as `not_sorted` (nothing is lost).
 - If the house rules do not answer a question, it comes here and staff reply themselves.
 - The bot only sends a fixed acknowledgement written in code. It never sends an AI text without a person checking it.
+- **Many residents, one problem (FR-30, Day 7).** When a new common-area report is about the same problem as an open
+  ticket (for example ten reports of the Block B garbage room), code finds open tickets of the same type from the
+  last 48 hours and the AI picks the one that is the same problem in the same place, or none. The report is joined
+  (`linked`): the resident gets that ticket's number, and every update (assigned, started, done, staff messages,
+  closed) goes to everyone who reported it. Staff see one ticket "reported by N" and can unlink a wrong match.
+  Problems inside a unit, rule questions and approvals are never joined. A new report of a higher urgency ("someone
+  is trapped") raises the main ticket's urgency.
 
 ### C. Requires approval (`approval`)
 For anything where the JMB makes a decision, spends money or takes a side.
@@ -148,6 +155,7 @@ The home page of the staff website (`frontend/app/pages/index.vue`).
 new ─► not_sorted ─┐
    ├─► auto_replied ──(/staff)──► open
    ├─► open ─────────────────────► assigned ─► in_progress ─► done ─► closed
+   ├─► linked (joined to an open ticket with the same problem; closes with it) ─► closed
    └─► waiting_approval ─► approved ─► (assigned … if work is needed) ─► closed
                         └► rejected (reply sent with the reason)
 ```

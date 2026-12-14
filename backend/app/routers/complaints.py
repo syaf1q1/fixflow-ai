@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import Connection, text
 
 from app.ai.rules import find_emergencies
+from app.ai.same_problem import linked_chats
 from app.ai.workflow import DecisionError, decide, process_complaint
 from app.audit import audit
 from app.bot.handlers import MESSAGES, ticket_no
@@ -41,7 +42,7 @@ router = APIRouter(prefix="/complaints", tags=["complaints"], dependencies=[Depe
 
 Tab = Literal["active", "approval", "staff", "auto_replied", "closed"]
 Status = Literal["new", "not_sorted", "auto_replied", "open", "waiting_approval", "approved", "rejected",
-                 "assigned", "in_progress", "done", "closed"]
+                 "assigned", "in_progress", "done", "closed", "linked"]
 Urgency = Literal["low", "normal", "high", "emergency"]
 ComplaintType = Literal["plumbing", "electrical", "lift", "security", "cleanliness", "facilities", "noise",
                         "renovation", "other"]
@@ -49,12 +50,13 @@ Block = Literal["A", "B"]
 
 _TICKET = re.compile(r"^\s*(?:FF-?)?0*(\d{1,9})\s*$", re.IGNORECASE)
 
-# Finished tickets: no due time, cannot be closed again.
-DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected
+# Finished tickets: no due time, not in the queue. "linked" reports are worked on through their main ticket (FR-30).
+DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected, linked
 
 _LIST_SQL = """
 SELECT c.id, c.created_at, c.urgency, c.complaint_type, c.location, c.route, c.status, c.text, c.source,
        c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block,
+       (SELECT count(*) FROM complaints l WHERE l.same_as = c.id AND l.status = 'linked') AS also_reported,
        (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
         WHERE j.complaint_id = c.id ORDER BY j.id DESC LIMIT 1) AS company
 FROM complaints c
@@ -87,7 +89,10 @@ def list_complaints(
     """The ticket queue: emergencies first, then overdue, then the soonest due time (app/sla.py)."""
     where = ["true"]
     params: dict[str, Any] = {"limit": LIST_LIMIT, "done": list(DONE_STATUSES)}
-    if tab == "active":
+    number = _TICKET.match(q) if q else None
+    if number:  # a ticket number finds the ticket in any tab (also a report joined to another ticket)
+        pass
+    elif tab == "active":
         where.append("c.status <> ALL(:done)")
     elif tab == "approval":
         where.append("c.route = 'approval'")
@@ -103,7 +108,6 @@ def list_complaints(
             where.append(f"{column} = :{name}")  # column names come from this fixed list, never from the user
             params[name] = value
     if q and q.strip():
-        number = _TICKET.match(q)
         if number:
             where.append("c.id = :ticket_id")
             params["ticket_id"] = int(number.group(1))
@@ -131,6 +135,7 @@ def list_complaints(
             "company": r.company,
             "has_photo": r.has_photo,
             "source": r.source,
+            "reports": 1 + r.also_reported,  # FR-30: residents who reported this same problem
             "preview": r.text[:80],
         }
         for r in rows
@@ -256,6 +261,14 @@ def get_complaint(
         ),
         {"c": complaint_id},
     ).mappings().all()
+    also = conn.execute(
+        text(
+            "SELECT l.id, l.text, l.created_at, l.source, u.unit_no FROM complaints l "
+            "LEFT JOIN residents r ON r.id = l.resident_id LEFT JOIN units u ON u.id = COALESCE(r.unit_id, l.unit_id) "
+            "WHERE l.same_as = :c AND l.status = 'linked' ORDER BY l.id"
+        ),
+        {"c": complaint_id},
+    ).all()
     audit(conn, user.role, user.id, "view_complaint", f"complaint:{complaint_id}")
     now = _now()
     return {
@@ -273,6 +286,14 @@ def get_complaint(
         "overdue": is_overdue(row["created_at"], row["urgency"], row["status"], now),
         "closed_at": row["closed_at"],
         "status": row["status"],
+        # FR-30: a report joined to another ticket points to it; a main ticket lists the joined reports.
+        "same_as": ({"id": row["same_as"], "ticket": ticket_no(row["same_as"])}
+                    if row["status"] == "linked" and row["same_as"] else None),
+        "also_reported": [
+            {"id": a.id, "ticket": ticket_no(a.id), "unit": a.unit_no, "source": a.source, "created_at": a.created_at,
+             "text": a.text}
+            for a in also
+        ],
         "ai": {
             "type": row["complaint_type"],
             "urgency": row["urgency"],
@@ -337,6 +358,18 @@ class SentOut(BaseModel):
     sent_to_resident: bool
 
 
+class SharedOut(SentOut):
+    others_told: int  # residents whose reports of the same problem were joined to this ticket (FR-30)
+
+
+async def _tell_others(chat_ids: list[int], message: str, ticket: str) -> int:
+    """FR-30: the same update for every resident whose report was joined to this ticket."""
+    return sum([await _tell_resident(chat_id, message, ticket) for chat_id in chat_ids])
+
+
+JOINED = "This report is joined to {main}: work on that ticket, or unlink this report first."
+
+
 async def _tell_resident(chat_id: int | None, message: str, ticket: str) -> bool:
     """Sends a bot message. The action is already saved, so a Telegram error only means "not delivered".
     A ticket that staff logged (phone, counter) has no chat: nothing is sent and staff call the person back."""
@@ -359,34 +392,38 @@ def _record(conn: Connection, complaint_id: int, user: CurrentUser, event: str, 
     audit(conn, user.role, user.id, event, f"complaint:{complaint_id}")
 
 
-def _save_message(complaint_id: int, user: CurrentUser, message: str) -> tuple[int, str]:
+def _save_message(complaint_id: int, user: CurrentUser, message: str) -> tuple[int | None, list[int], str]:
     with get_engine().begin() as conn:
         row = _load(conn, complaint_id)
         if row["status"] in ("closed", "rejected"):
             raise HTTPException(status_code=409, detail="This ticket is closed.")
         if row["status"] == "waiting_approval":
             raise HTTPException(status_code=409, detail="Approve or reject this ticket instead.")
-        if row["telegram_chat_id"] is None:
+        others = linked_chats(conn, complaint_id)
+        if row["telegram_chat_id"] is None and not others:
             raise HTTPException(status_code=409, detail="This ticket was logged by staff, so there is no Telegram "
                                                         "chat. Call the person back instead.")
         _record(conn, complaint_id, user, "staff_reply", message[:200])
-        return row["telegram_chat_id"], row["status"]
+        return row["telegram_chat_id"], others, row["status"]
 
 
 @router.post("/{complaint_id}/message")
-async def message_resident(complaint_id: int, body: TextIn, user: CurrentUser = Depends(staff_only)) -> SentOut:
-    """Staff write to the resident through the bot (for example a rule question the house rules do not answer)."""
-    chat_id, status = await run_in_threadpool(_save_message, complaint_id, user, body.text)
+async def message_resident(complaint_id: int, body: TextIn, user: CurrentUser = Depends(staff_only)) -> SharedOut:
+    """Staff write to the resident through the bot (for example a rule question the house rules do not answer).
+    On a ticket with joined reports, every resident who reported the problem gets it (FR-30)."""
+    chat_id, others, status = await run_in_threadpool(_save_message, complaint_id, user, body.text)
     ticket = ticket_no(complaint_id)
-    sent = await _tell_resident(chat_id, MESSAGES["decision"].format(ticket=ticket, reply=body.text), ticket)
-    return SentOut(ticket=ticket, status=status, sent_to_resident=sent)
+    message = MESSAGES["decision"].format(ticket=ticket, reply=body.text)
+    sent = await _tell_resident(chat_id, message, ticket)
+    return SharedOut(ticket=ticket, status=status, sent_to_resident=sent,
+                     others_told=await _tell_others(others, message, ticket))
 
 
-def _close(complaint_id: int, user: CurrentUser, note: str | None) -> int:
+def _close(complaint_id: int, user: CurrentUser, note: str | None) -> tuple[int | None, list[int]]:
     with get_engine().begin() as conn:
         row = conn.execute(
-            text("SELECT c.status, r.telegram_chat_id FROM complaints c LEFT JOIN residents r ON r.id = c.resident_id "
-                 "WHERE c.id = :c FOR UPDATE OF c"),
+            text("SELECT c.status, c.same_as, r.telegram_chat_id FROM complaints c "
+                 "LEFT JOIN residents r ON r.id = c.resident_id WHERE c.id = :c FOR UPDATE OF c"),
             {"c": complaint_id},
         ).first()
         if row is None:
@@ -395,27 +432,44 @@ def _close(complaint_id: int, user: CurrentUser, note: str | None) -> int:
             raise HTTPException(status_code=409, detail="This ticket is already closed.")
         if row.status == "waiting_approval":
             raise HTTPException(status_code=409, detail="Approve or reject this ticket first.")
+        if row.status == "linked":
+            raise HTTPException(status_code=409, detail=JOINED.format(main=ticket_no(row.same_as)))
+        others = linked_chats(conn, complaint_id)  # read before the joined reports are closed below
         conn.execute(
             text("UPDATE complaints SET status = 'closed', closed_at = now(), sla_due_at = NULL WHERE id = :c"),
             {"c": complaint_id},
         )
+        joined = conn.execute(  # FR-30: the joined reports close with their main ticket
+            text("UPDATE complaints SET status = 'closed', closed_at = now() WHERE same_as = :c AND status = 'linked' "
+                 "RETURNING id"),
+            {"c": complaint_id},
+        ).scalars().all()
+        for report in joined:
+            conn.execute(
+                text("INSERT INTO complaint_events (complaint_id, actor_type, actor_id, event, detail) "
+                     "VALUES (:r, 'staff', :u, 'closed', :d)"),
+                {"r": report, "u": user.id, "d": f"Closed with {ticket_no(complaint_id)}"},
+            )
         conn.execute(
             text("UPDATE jobs SET status = 'verified', updated_at = now() WHERE complaint_id = :c AND status = 'done'"),
             {"c": complaint_id},
         )
         _record(conn, complaint_id, user, "closed", note)
-        return row.telegram_chat_id
+        return row.telegram_chat_id, others
 
 
 @router.post("/{complaint_id}/close")
-async def close(complaint_id: int, body: CloseIn | None = None, user: CurrentUser = Depends(staff_only)) -> SentOut:
+async def close(complaint_id: int, body: CloseIn | None = None,
+                user: CurrentUser = Depends(staff_only)) -> SharedOut:
     """Close a ticket after checking the work. The bot tells the resident (with the note, if any).
     The body is optional: no body, or {"note": "..."}."""
     note = ((body.note if body else None) or "").strip() or None
-    chat_id = await run_in_threadpool(_close, complaint_id, user, note)
+    chat_id, others = await run_in_threadpool(_close, complaint_id, user, note)
     ticket = ticket_no(complaint_id)
     message = MESSAGES["closed"].format(ticket=ticket) + (f"\n\n{note}" if note else "")
-    return SentOut(ticket=ticket, status="closed", sent_to_resident=await _tell_resident(chat_id, message, ticket))
+    sent = await _tell_resident(chat_id, message, ticket)
+    return SharedOut(ticket=ticket, status="closed", sent_to_resident=sent,
+                     others_told=await _tell_others(others, message, ticket))
 
 
 class DecisionIn(BaseModel):
@@ -470,12 +524,13 @@ def panel_companies(complaint_id: int, conn: Connection = Depends(get_db)) -> li
 @dataclass(frozen=True)
 class Assigned:
     chat_id: int | None
+    others: list[int]  # chats of residents whose reports were joined to this ticket (FR-30)
     company: str
     emails: list[str]  # the company's verified contractor logins that mail can reach
     job_email: dict[str, str]  # what the new-job email says (no resident details)
 
 
-class AssignedOut(SentOut):
+class AssignedOut(SharedOut):
     contractor_emails: int  # how many contractor logins are emailed about the new job (0: phone the company)
 
 
@@ -495,13 +550,16 @@ class AssignIn(BaseModel):
 def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> Assigned:
     with get_engine().begin() as conn:
         row = conn.execute(
-            text("SELECT c.status, c.location, c.complaint_type, c.urgency, c.created_at, r.telegram_chat_id, "
+            text("SELECT c.status, c.same_as, c.location, c.complaint_type, c.urgency, c.created_at, "
+                 "r.telegram_chat_id, "
                  "u.unit_no, u.block FROM complaints c LEFT JOIN residents r ON r.id = c.resident_id "
                  "LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id) WHERE c.id = :c FOR UPDATE OF c"),
             {"c": complaint_id},
         ).first()
         if row is None:
             raise HTTPException(status_code=404, detail="Ticket not found.")
+        if row.status == "linked":
+            raise HTTPException(status_code=409, detail=JOINED.format(main=ticket_no(row.same_as)))
         if row.status in CANNOT_ASSIGN:
             raise HTTPException(status_code=409, detail=CANNOT_ASSIGN[row.status])
         if row.location == "own_unit":
@@ -537,7 +595,8 @@ def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> Assigned:
         job_email = {"ticket": ticket_no(complaint_id), "job_type": row.complaint_type or "not sorted",
                      "urgency": row.urgency or "normal", "where": where_text(row.unit_no, row.block, row.location),
                      "due": f"{due:%d %b %Y, %I:%M %p} (Malaysia time)"}
-        return Assigned(row.telegram_chat_id, company, [e for e in emails if can_deliver(e)], job_email)
+        return Assigned(row.telegram_chat_id, linked_chats(conn, complaint_id), company,
+                        [e for e in emails if can_deliver(e)], job_email)
 
 
 @router.post("/{complaint_id}/assign")
@@ -549,9 +608,40 @@ async def assign(complaint_id: int, body: AssignIn, background: BackgroundTasks,
     ticket = ticket_no(complaint_id)
     message = MESSAGES["assigned"].format(ticket=ticket, company=result.company)
     sent = await _tell_resident(result.chat_id, message, ticket)
+    others_told = await _tell_others(result.others, message, ticket)
     for email in result.emails:
         background.add_task(_email_contractor, email, result.job_email)
-    return AssignedOut(ticket=ticket, status="assigned", sent_to_resident=sent, contractor_emails=len(result.emails))
+    return AssignedOut(ticket=ticket, status="assigned", sent_to_resident=sent, others_told=others_told,
+                       contractor_emails=len(result.emails))
+
+
+# ---- Many residents, one problem (FR-30) ----
+
+def _unlink(report_id: int, user: CurrentUser) -> tuple[int | None, int]:
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT c.status, c.same_as, r.telegram_chat_id FROM complaints c "
+                 "LEFT JOIN residents r ON r.id = c.resident_id WHERE c.id = :c FOR UPDATE OF c"),
+            {"c": report_id},
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Ticket not found.")
+        if row.status != "linked":
+            raise HTTPException(status_code=409, detail="This report is not joined to another ticket.")
+        conn.execute(text("UPDATE complaints SET status = 'open', same_as = NULL WHERE id = :c"), {"c": report_id})
+        _record(conn, report_id, user, "unlinked", f"Not the same problem as {ticket_no(row.same_as)}")
+        _record(conn, row.same_as, user, "report_unlinked", f"{ticket_no(report_id)} is a different problem")
+        return row.telegram_chat_id, row.same_as
+
+
+@router.post("/{report_id}/unlink")
+async def unlink(report_id: int, user: CurrentUser = Depends(staff_only)) -> SentOut:
+    """The AI joined a report to the wrong ticket: it becomes a ticket of its own again (a person corrects the AI).
+    The resident is told, because they were told it had joined the other ticket."""
+    chat_id, _main = await run_in_threadpool(_unlink, report_id, user)
+    ticket = ticket_no(report_id)
+    sent = await _tell_resident(chat_id, MESSAGES["unlinked"].format(ticket=ticket), ticket)
+    return SentOut(ticket=ticket, status="open", sent_to_resident=sent)
 
 
 @router.get("/{complaint_id}/jobs/{job_id}/photo")

@@ -51,6 +51,16 @@ MESSAGES = {
         "Aduan anda telah diterima: {ticket}. Pejabat pengurusan akan mengemas kini anda di sini.\n"
         "Your complaint has been received: {ticket}. The management office will update you here."
     ),
+    "linked": (
+        "Masalah ini sudah dilaporkan oleh penduduk lain: {main}. Aduan anda ({ticket}) telah digabungkan dengannya, "
+        "dan anda akan menerima kemas kini yang sama di sini.\n"
+        "This problem was already reported by other residents: {main}. Your report ({ticket}) was added to it, "
+        "and you will get the same updates here."
+    ),
+    "unlinked": (
+        "Pejabat mendapati aduan {ticket} ialah masalah yang berlainan, jadi ia kini tiket tersendiri.\n"
+        "The office found that {ticket} is a different problem, so it is now a ticket of its own."
+    ),
     "emergency": (
         "KECEMASAN {ticket}: pejabat telah dimaklumkan. Hubungi pondok pengawal sekarang: {phone}\n"
         "EMERGENCY {ticket}: the office has been told. Call the guardhouse now: {phone}"
@@ -207,6 +217,7 @@ STATUS_LABELS = {
     "in_progress": "Sedang dibaiki / Being fixed",
     "done": "Siap / Done",
     "closed": "Ditutup / Closed",
+    "linked": "Digabung / Joined",
 }
 STATUS_LIMIT = 5  # newest tickets shown by /status
 PHOTO_ATTACH_MINUTES = 30  # a photo without a caption joins the resident's complaint from the last 30 minutes
@@ -463,8 +474,9 @@ def status_text(conn: Connection, resident: dict[str, Any]) -> str:
     """FR-04 / NFR-01: only this resident's own tickets (resident id from the login, never from the message)."""
     rows = conn.execute(
         text(
-            "SELECT id, text, status, created_at FROM complaints WHERE resident_id = :r "
-            "ORDER BY created_at DESC LIMIT :n"
+            "SELECT c.id, c.text, c.status, c.created_at, c.same_as, m.status AS main_status FROM complaints c "
+            "LEFT JOIN complaints m ON m.id = c.same_as WHERE c.resident_id = :r "
+            "ORDER BY c.created_at DESC LIMIT :n"
         ),
         {"r": resident["id"], "n": STATUS_LIMIT},
     ).mappings().all()
@@ -473,9 +485,12 @@ def status_text(conn: Connection, resident: dict[str, Any]) -> str:
     lines = [MESSAGES["status_header"].format(unit=resident["unit_no"])]
     for row in rows:
         preview = row["text"] if len(row["text"]) <= 40 else row["text"][:40] + "..."
+        state = STATUS_LABELS.get(row["status"], row["status"])
+        if row["status"] == "linked":  # FR-30: show the progress of the ticket it was joined to
+            state = f"{state} {ticket_no(row['same_as'])}: {STATUS_LABELS.get(row['main_status'], row['main_status'])}"
         lines.append(
             f"\n{ticket_no(row['id'])} - {row['created_at'].astimezone(MALAYSIA_TIME):%d/%m %H:%M}\n"
-            f"{STATUS_LABELS.get(row['status'], row['status'])}\n\"{preview}\""
+            f"{state}\n\"{preview}\""
         )
     return "\n".join(lines)
 
@@ -530,6 +545,12 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
 
 def reply_after_ai(state: dict[str, Any], ticket: str) -> str:
     """The message for the resident once the workflow has decided (docs/WORKFLOWS.md, section 2)."""
+    if state.get("status") == "linked":  # FR-30: the same problem as an open ticket
+        joined = MESSAGES["linked"].format(ticket=ticket, main=ticket_no(state["same_as"]))
+        if state.get("urgency") == "emergency":
+            return MESSAGES["emergency"].format(ticket=ticket_no(state["same_as"]), phone=GUARDHOUSE_PHONE) + \
+                "\n\n" + joined
+        return joined
     if state.get("urgency") == "emergency":
         return MESSAGES["emergency"].format(ticket=ticket, phone=GUARDHOUSE_PHONE)
     if state["status"] == "auto_replied":
@@ -548,6 +569,9 @@ async def run_ai_and_reply(chat_id: int, complaint_id: int, complaint_text: str)
     else:
         await send_typing(chat_id)
     state = await asyncio.to_thread(process_complaint, complaint_id, complaint_text)
+    if told_emergency and state.get("status") == "linked":  # the emergency number was already sent
+        await send_message(chat_id, MESSAGES["linked"].format(ticket=ticket, main=ticket_no(state["same_as"])))
+        return
     reply = reply_after_ai(state, ticket)
     if told_emergency and state.get("urgency") == "emergency":
         return  # already sent

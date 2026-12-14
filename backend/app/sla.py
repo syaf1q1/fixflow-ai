@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 SLA_HOURS: dict[str, int] = {"emergency": 1, "high": 24, "normal": 72, "low": 168}
 DEFAULT_URGENCY = "normal"  # used when the AI has not sorted the ticket yet
 
-FINISHED_STATUSES = {"auto_replied", "closed", "rejected"}
+FINISHED_STATUSES = {"auto_replied", "closed", "rejected", "linked"}  # linked: the main ticket has the due time
 
 
 def sla_due(created_at: datetime, urgency: str | None) -> datetime:

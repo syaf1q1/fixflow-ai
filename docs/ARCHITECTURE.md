@@ -65,6 +65,7 @@ The diagram is drawn from [architecture.html](architecture.html) (open it in a b
 | Docker: photos in a named volume, `data` and `eval` mounted; the backend runs as a normal user | Photos survive a rebuild; the house rules and seed work inside Docker | Found on Day 7: before the fix, photo uploads and the seed failed in the all-Docker setup |
 | Staff-logged complaints (phone, counter, guardhouse) are not linked to any Telegram account | A caller's identity is not checked, so linking the ticket to the unit's registered resident could send their details to the wrong person | Staff call the person back; the bot sends nothing about these tickets |
 | The new-job email has the ticket, type, urgency, place and due time, but not the job note or the resident's words | Email leaves FixFlow and can be forwarded; the details stay behind the contractor login | The contractor must log in to read the job note |
+| Same problem: code finds up to 5 open tickets (same type, common area, 48 hours), the AI only picks one or none | Same pattern as the house-rules search: code limits what the AI can choose, so it can join tickets but never invent one, and it sees AI-written job notes, not other residents' words | One extra small AI call when there are candidates; a person can unlink a wrong match |
 | AI cost rows kept when old complaints are deleted, but unlinked | The cost report still adds up; they hold no resident text | – |
 
 ## Future improvements

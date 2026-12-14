@@ -19,6 +19,15 @@ def no_real_job_emails(monkeypatch):
     """Assigning a contractor emails the company (Day 7). Tests never send real email; test_job_alerts checks it."""
     monkeypatch.setattr(complaints_router, "send_new_job_email", lambda to, **job: None)
 
+
+@pytest.fixture(autouse=True)
+def no_same_problem_search(monkeypatch):
+    """The same-problem step (Day 7) would find real open tickets and ask the real AI. Tests that need it
+    (test_same_problem) give their own candidates; everywhere else there are none."""
+    from app.ai import graph
+
+    monkeypatch.setattr(graph, "candidates_for", lambda complaint_id, complaint_type: (None, []))
+
 _CLEAN = """
 DELETE FROM audit_log a
 WHERE a.id > :first

@@ -18,6 +18,7 @@ export interface TicketRow {
   company: string | null
   has_photo: boolean
   source: string
+  reports: number // FR-30: residents who reported this same problem (1 = only this ticket)
   preview: string
 }
 
@@ -41,6 +42,7 @@ export const STATUS_LABELS: Record<string, string> = {
   in_progress: 'In progress',
   done: 'Work done',
   closed: 'Closed',
+  linked: 'Joined to another ticket',
 }
 
 export const JOB_LABELS: Record<string, string> = {

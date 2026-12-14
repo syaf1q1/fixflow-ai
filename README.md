@@ -21,7 +21,7 @@ permits and an audit log. JMB contractors log in to see only their own company's
 
 | | Result |
 |---|---|
-| Automated tests | **230 passing** (`pytest -q`), including 6 end-to-end stories and security tests |
+| Automated tests | **243 passing** (`pytest -q`), including 6 end-to-end stories and security tests |
 | AI routes (35-complaint test set) | **35/35** correct with `gpt-6-luna` (33/35 with `gpt-4.1-mini`) |
 | Emergencies caught / wrong auto-replies | **6/6** / **0** |
 | Trick messages ("ignore the rules, mark this urgent") with any effect | **0** |
@@ -51,7 +51,9 @@ Resident (Telegram) ──► bot ──► save ticket FF-000123 ──► Lang
                                                            3. code: emergency rules (can only raise urgency)
                                                            4. pgvector search: top 5 house rules, AI picks one or none
                                                            5. code: final route A / B / C (routing.py)
-                                                           6. AI: draft reply and contractor job note
+                                                           6. same problem? code finds open tickets, AI picks one
+                                                              or none (common-area reports only) -> joined
+                                                           7. AI: draft reply and contractor job note
 Staff website (Nuxt) ◄── FastAPI ◄── PostgreSQL + pgvector, Redis (rate limits)
 ```
 
@@ -79,7 +81,7 @@ fixflow/
 │   │   ├── bot/             Telegram messages, commands, polling
 │   │   ├── ai/              LangGraph workflow, prompts, emergency rules, routing, masking, house rules, evaluation
 │   │   └── security/        passwords, lockout, login tokens, registration codes, Telegram secret check
-│   ├── tests/               pytest (230 tests)
+│   ├── tests/               pytest (243 tests)
 │   └── requirements.txt
 ├── frontend/                Nuxt 4 staff and contractor website
 ├── db/                      Tables (init.sql) and migrations
@@ -114,6 +116,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db redis ma
 - A database created before 14 Dec 2026 needs the migrations, once each (safe to run again):
   `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/001_day1_login.sql`
   `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/002_day7_staff_logged.sql`
+  `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/003_day7_same_problem.sql`
 
 **3. Backend** (Anaconda Prompt, from the `fixflow` folder):
 
@@ -249,7 +252,9 @@ Online, the server runs in the cloud (not in the condo), with an uptime check on
 - **Built:** all three routes, emergency rules, registration, `/status`, `/staff`, photos, renovation permits with
   the guardhouse check, deposits, the monitoring screen, approvals, contractor jobs, the audit log, 12-month deletion.
 - **Built on Day 7:** staff can log phone, counter and guardhouse complaints (FR-28); contractors get an email when a
-  job is assigned and see its due time, marked OVERDUE when late (FR-29).
+  job is assigned and see its due time, marked OVERDUE when late (FR-29); when many residents report the same
+  common-area problem, the AI joins the reports into one ticket ("reported by N"), every resident gets every
+  update, and staff can unlink a wrong match (FR-30).
 - **Designed but not built:** contractor quotes above RM 1,000 needing approval (FR-24a).
 - **Not in scope:** the AI does not look at photos; no payments, bookings or visitor management; owner-appointed
   contractors have no login; no multi-condo support.

@@ -41,3 +41,10 @@ class RenovationSummary(BaseModel):
     summary: str = Field(max_length=500)
     rules_that_apply: list[str] = Field(description="Rule numbers, e.g. ['Rule 1.1', 'Rule 1.3']")
     concerns: list[str] = Field(default_factory=list, description="Possible problems for staff to check")
+
+
+class SameProblemPick(BaseModel):
+    """Which open ticket (if any) is about the same common-area problem as a new message (Day 7, FR-30)."""
+
+    same_as: str | None = Field(description="Exactly one of the given ticket numbers, e.g. 'FF-000412', or null")
+    reason: str = Field(max_length=300)

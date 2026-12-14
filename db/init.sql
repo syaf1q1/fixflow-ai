@@ -82,16 +82,19 @@ CREATE TABLE complaints (
     rule_quoted        TEXT,
     draft_reply        TEXT,
     job_note           TEXT,
-    status             VARCHAR(20) NOT NULL DEFAULT 'new'
-        CHECK (status IN ('new', 'not_sorted', 'auto_replied', 'open', 'waiting_approval', 'approved',
-                          'rejected', 'assigned', 'in_progress', 'done', 'closed')),
+    status             VARCHAR(20) NOT NULL DEFAULT 'new',
+    same_as            INT REFERENCES complaints(id) ON DELETE SET NULL,  -- linked: the main ticket (same problem)
     sla_due_at         TIMESTAMPTZ,          -- from urgency, see backend/app/sla.py
     approved_by        INT REFERENCES staff_users(id),
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     closed_at          TIMESTAMPTZ,
     CONSTRAINT complaints_who_check CHECK ((source = 'telegram' AND resident_id IS NOT NULL)
-        OR (source <> 'telegram' AND resident_id IS NULL AND logged_by IS NOT NULL))
+        OR (source <> 'telegram' AND resident_id IS NULL AND logged_by IS NOT NULL)),
+    CONSTRAINT complaints_status_check CHECK (status IN ('new', 'not_sorted', 'auto_replied', 'open',
+        'waiting_approval', 'approved', 'rejected', 'assigned', 'in_progress', 'done', 'closed', 'linked')),
+    CONSTRAINT complaints_same_as_check CHECK (same_as IS NULL OR (same_as <> id AND status IN ('linked', 'closed')))
 );
+CREATE INDEX complaints_same_as_idx ON complaints (same_as);
 CREATE INDEX complaints_queue_idx ON complaints (status, urgency, sla_due_at);
 CREATE INDEX complaints_route_idx ON complaints (route, status);
 

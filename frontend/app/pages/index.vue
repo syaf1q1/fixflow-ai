@@ -190,7 +190,10 @@ onBeforeUnmount(() => clearInterval(timer))
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.id" :class="{ 'row-emergency': row.urgency === 'emergency', 'row-overdue': row.overdue }">
-            <td><NuxtLink :to="`/complaints/${row.id}`">{{ row.ticket }}</NuxtLink></td>
+            <td>
+              <NuxtLink :to="`/complaints/${row.id}`">{{ row.ticket }}</NuxtLink>
+              <span v-if="row.reports > 1" class="chip reports" :title="`${row.reports} residents reported this same problem`">×{{ row.reports }}</span>
+            </td>
             <td>{{ ageText(row.created_at, now) }}</td>
             <td :class="{ overdue: row.overdue }">{{ dueText(row.due_at, row.overdue, now) }}</td>
             <td><span class="chip" :class="`u-${row.urgency}`">{{ row.urgency ?? '–' }}</span></td>

@@ -12,6 +12,7 @@ from langgraph.types import Command
 from sqlalchemy import text
 
 from app.ai.checkpoint import postgres_saver, thread_config
+from app.ai.same_problem import link
 from app.ai.graph import complaint_graph, run_graph
 from app.audit import audit
 from app.ai.rules import find_emergencies
@@ -19,14 +20,20 @@ from app.db import get_engine
 from app.sla import sla_due
 
 
-def save_result(complaint_id: int, state: dict[str, Any]) -> None:
-    """Writes what the workflow decided onto the ticket, plus events for the ticket history."""
+def save_result(complaint_id: int, state: dict[str, Any]) -> dict[str, Any]:
+    """Writes what the workflow decided onto the ticket, plus events for the ticket history.
+
+    Returns the state as saved: a report the AI joined to a ticket that was closed in the meantime becomes
+    a normal staff ticket instead (the caller uses the returned state for the resident's message).
+    """
     with get_engine().begin() as conn:
         created_at: datetime = conn.execute(
             text("SELECT created_at FROM complaints WHERE id = :c FOR UPDATE"), {"c": complaint_id}
         ).scalar_one()
+        if state.get("status") == "linked":
+            state = {**state, "status": "open"}  # saved as a staff ticket first, then joined below
         finished = state["status"] == "auto_replied"
-        conn.execute(
+        updated = conn.execute(
             text(
                 "UPDATE complaints SET complaint_type = :type, urgency = :urgency, location = :location, "
                 "request_type = :request_type, emergency_rules = :emergency, suggested_route = :suggested, "
@@ -66,6 +73,14 @@ def save_result(complaint_id: int, state: dict[str, Any]) -> None:
                 text("INSERT INTO complaint_events (complaint_id, actor_type, event, detail) VALUES (:c, :a, :e, :d)"),
                 {"c": complaint_id, "a": actor, "e": event, "d": detail},
             )
+        if updated.rowcount == 0:  # staff already took over this ticket: leave it as it is
+            return {k: v for k, v in state.items() if k not in ("same_as", "same_reason")}
+        if state.get("same_as"):
+            if link(conn, complaint_id, state["same_as"], state.get("urgency"), state.get("same_reason") or ""):
+                state = {**state, "status": "linked"}
+            else:  # the main ticket was closed or changed while the AI was thinking: keep it as its own ticket
+                state = {k: v for k, v in state.items() if k not in ("same_as", "same_reason")}
+    return state
 
 
 def fallback_state(complaint_text: str) -> dict[str, Any]:
@@ -92,8 +107,7 @@ def process_complaint(complaint_id: int, complaint_text: str, logged_by_staff: b
     if logged_by_staff and state.get("route") == "auto_reply":
         state = {**state, "route": "staff", "status": "open",
                  "route_reasons": [*state.get("route_reasons", []), "logged_by_staff"]}
-    save_result(complaint_id, state)
-    return state
+    return save_result(complaint_id, state)
 
 
 class DecisionError(Exception):

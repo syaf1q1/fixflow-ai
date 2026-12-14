@@ -76,6 +76,11 @@ tr.row-emergency td { background: #fef3f2; }
 tr.row-overdue td:first-child { border-left: 4px solid #d92d20; }
 td.overdue, dd.overdue { color: #b42318; font-weight: 700; }
 .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #eef2f6; color: #364152; }
+.chip.reports { background: #f4ebff; color: #53389e; margin-left: 4px; font-weight: 600; } /* FR-30: one problem, many reports */
+.linked-note { border-left: 4px solid #7f56d9; }
+.also-list { list-style: none; padding: 0; margin: 0; }
+.also-list li { border-top: 1px solid #eaecf0; padding: 10px 0; }
+.also-list .complaint-text { margin: 6px 0; }
 .chip.u-emergency { background: #d92d20; color: #fff; font-weight: 700; }
 .chip.u-high { background: #fdb022; color: #4e1d09; }
 .chip.u-normal { background: #dbe7f5; color: #1e3a5f; }

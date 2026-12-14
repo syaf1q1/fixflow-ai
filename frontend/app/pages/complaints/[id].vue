@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Ticket page (FR-21b, FR-22, FR-23). Design: docs/WORKFLOWS.md, section 3.
 // Resident text is shown with {{ }} only. Never use v-html with resident text.
-definePageMeta({ roles: ['staff', 'admin'] })
+// key: a link to another ticket (a joined report) loads that ticket, not the same page again.
+definePageMeta({ roles: ['staff', 'admin'], key: route => route.fullPath })
 
 interface Ticket {
   id: number
@@ -18,6 +19,8 @@ interface Ticket {
   overdue: boolean
   closed_at: string | null
   status: string
+  same_as: { id: number, ticket: string } | null // FR-30: this report was joined to that ticket
+  also_reported: { id: number, ticket: string, unit: string | null, source: string, created_at: string, text: string }[]
   ai: {
     type: string | null
     urgency: Urgency | null
@@ -35,7 +38,7 @@ interface Ticket {
   jobs: { id: number, status: string, company: string, trade: string, contractor_note: string | null, has_photo: boolean }[]
   timeline: { at: string, event: string, detail: string | null, by: string }[]
 }
-interface Sent { ticket: string, status: string, sent_to_resident: boolean, contractor_emails?: number }
+interface Sent { ticket: string, status: string, sent_to_resident: boolean, others_told?: number, contractor_emails?: number }
 interface Company { id: number, name: string, trade: string, suggested: boolean }
 
 const route = useRoute()
@@ -56,11 +59,15 @@ const jobPhotos = ref<Record<number, string>>({})
 
 const finished = computed(() => ['closed', 'rejected'].includes(ticket.value?.status ?? ''))
 const waiting = computed(() => ticket.value?.status === 'waiting_approval')
+const linked = computed(() => ticket.value?.status === 'linked')
+// Residents the bot can reach about this ticket: its own reporter (if on Telegram) and the joined reports (FR-30).
+const onTelegram = computed(() => !ticket.value ? 0
+  : (ticket.value.can_message ? 1 : 0) + ticket.value.also_reported.filter(a => a.source === 'telegram').length)
 const ACTIVE_JOBS = ['assigned', 'accepted', 'in_progress']
 // Same checks as the server (POST /complaints/:id/assign); the server decides in the end.
 const canAssign = computed(() => {
   const t = ticket.value
-  return !!t && !finished.value && !waiting.value && t.status !== 'auto_replied'
+  return !!t && !finished.value && !waiting.value && !linked.value && t.status !== 'auto_replied'
     && t.ai.location !== 'own_unit' && !t.jobs.some(job => ACTIVE_JOBS.includes(job.status))
 })
 
@@ -101,6 +108,7 @@ async function act(label: string, path: string, body: object, confirmText?: stri
       : ticket.value?.can_message
         ? 'Saved, but the Telegram message could not be sent.'
         : 'Saved. This ticket was logged by staff, so nothing is sent on Telegram: call the person back.'}`
+      + (result.others_told ? ` ${result.others_told} other resident${result.others_told > 1 ? 's' : ''} who reported the same problem ${result.others_told > 1 ? 'were' : 'was'} told too.` : '')
       + (result.contractor_emails === undefined ? ''
         : result.contractor_emails ? ` The contractor was emailed (${result.contractor_emails} login${result.contractor_emails > 1 ? 's' : ''}).`
           : ' No contractor email could be sent (no verified login with a real address), so phone the company.')
@@ -124,6 +132,23 @@ const assign = () => act('Contractor assigned', 'assign', { company_id: assignTo
 const close = () => act('Ticket closed', 'close', { note: closeNote.value || null },
   ticket.value?.can_message ? 'Close this ticket? The resident will be told.' : 'Close this ticket?')
 
+// FR-30: the AI joined a report to the wrong ticket -> it becomes a ticket of its own again.
+async function unlink(reportId: number, reportTicket: string) {
+  if (!window.confirm(`Unlink ${reportTicket}? It becomes a ticket of its own, and the resident is told.`)) return
+  busy.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    await api(`/complaints/${reportId}/unlink`, { method: 'POST' })
+    message.value = `${reportTicket} is a ticket of its own again.`
+    await load()
+  } catch (e) {
+    error.value = errorMessage(e, 'That did not work. Please try again.')
+  } finally {
+    busy.value = false
+  }
+}
+
 onMounted(load)
 onBeforeUnmount(() => {
   if (photoUrl.value) URL.revokeObjectURL(photoUrl.value)
@@ -143,7 +168,20 @@ onBeforeUnmount(() => {
         <span class="chip" :class="`u-${ticket.ai.urgency}`">{{ ticket.ai.urgency ?? 'not sorted' }}</span>
         <span class="chip status">{{ STATUS_LABELS[ticket.status] ?? ticket.status }}</span>
         <span v-if="ticket.overdue" class="chip u-emergency">OVERDUE</span>
+        <span v-if="ticket.also_reported.length" class="chip reports">Reported by {{ ticket.also_reported.length + 1 }} residents</span>
       </header>
+
+      <div v-if="linked && ticket.same_as" class="card linked-note">
+        <h2>Joined to {{ ticket.same_as.ticket }}</h2>
+        <p class="hint">
+          The AI found this is the same common-area problem as
+          <NuxtLink :to="`/complaints/${ticket.same_as.id}`">{{ ticket.same_as.ticket }}</NuxtLink>.
+          Work on that ticket: this resident gets all its updates and it closes with it.
+        </p>
+        <button type="button" class="secondary" :disabled="busy" @click="unlink(ticket.id, ticket.ticket)">
+          Not the same problem – unlink
+        </button>
+      </div>
 
       <div class="grid">
         <div class="card">
@@ -180,6 +218,21 @@ onBeforeUnmount(() => {
           <p v-if="ticket.rule_quoted" class="rule">📘 {{ ticket.rule_quoted }}</p>
           <p v-if="ticket.job_note" class="hint">Job note: {{ ticket.job_note }}</p>
         </div>
+      </div>
+
+      <div v-if="ticket.also_reported.length" class="card">
+        <h2>Also reported by ({{ ticket.also_reported.length }})</h2>
+        <p class="hint">The AI joined these reports of the same problem to this ticket. Every update and the closing
+          message go to these residents too. Unlink a report if it is a different problem.</p>
+        <ul class="also-list">
+          <li v-for="a in ticket.also_reported" :key="a.id">
+            <NuxtLink :to="`/complaints/${a.id}`">{{ a.ticket }}</NuxtLink>
+            · {{ a.unit ?? 'No unit' }} · {{ malaysiaTime(a.created_at) }}
+            <span v-if="a.source !== 'telegram'" class="chip">logged by staff</span>
+            <p class="complaint-text">{{ a.text }}</p>
+            <button type="button" class="secondary" :disabled="busy || finished" @click="unlink(a.id, a.ticket)">Unlink</button>
+          </li>
+        </ul>
       </div>
 
       <div v-if="waiting" class="card action">
@@ -225,9 +278,10 @@ onBeforeUnmount(() => {
         Inside the unit: the owner's own contractor does this work (Rule 7.1), so no JMB contractor is assigned.
       </p>
 
-      <div v-if="!finished && !waiting" class="grid">
-        <form v-if="ticket.can_message" class="card action" @submit.prevent="sendMessage">
-          <h2>Message the resident</h2>
+      <div v-if="!finished && !waiting && !linked" class="grid">
+        <form v-if="onTelegram" class="card action" @submit.prevent="sendMessage">
+          <h2>{{ onTelegram > 1 ? `Message all ${onTelegram} residents on Telegram` : 'Message the resident' }}</h2>
+          <p v-if="!ticket.can_message" class="hint">The first report was logged by staff: call that person back yourself.</p>
           <textarea v-model="staffMessage" rows="4" maxlength="1000" aria-label="Message to the resident" />
           <button type="submit" :disabled="busy || !staffMessage.trim()">Send on Telegram</button>
         </form>

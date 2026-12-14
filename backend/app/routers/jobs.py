@@ -22,6 +22,7 @@ from app.bot.telegram_api import send_message
 from app.config import load_settings
 from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
+from app.ai.same_problem import linked_chats
 from app.sla import is_overdue, sla_due
 
 logger = logging.getLogger(__name__)
@@ -105,6 +106,7 @@ class StepOut(BaseModel):
     ticket: str
     status: str
     sent_to_resident: bool
+    others_told: int = 0  # residents whose reports of the same problem were joined to this ticket (FR-30)
 
 
 def _own_job(conn: Connection, job_id: int, company_id: int) -> Any:
@@ -144,23 +146,32 @@ def _step(job_id: int, user: CurrentUser, body: StepIn) -> Any:
             {"c": job.complaint_id, "u": user.id, "e": f"job_{body.status}", "d": note},
         )
         audit(conn, "contractor", user.id, f"job_{body.status}", f"job:{job_id}")
-        return job
+        return job, linked_chats(conn, job.complaint_id)
 
 
 @router.post("/{job_id}/status")
 async def update_status(job_id: int, body: StepIn, user: CurrentUser = Depends(contractor_only)) -> StepOut:
     """Accept -> in progress -> done (with a note). The bot tells the resident when work starts and ends."""
-    job = await run_in_threadpool(_step, job_id, user, body)
+    job, others = await run_in_threadpool(_step, job_id, user, body)
     ticket = ticket_no(job.complaint_id)
-    sent = False
-    if body.status in BOT_MESSAGE and job.telegram_chat_id is not None:  # staff-logged tickets have no chat
-        try:
-            await send_message(job.telegram_chat_id, MESSAGES[BOT_MESSAGE[body.status]].format(ticket=ticket,
-                                                                                               company=job.name))
-            sent = True
-        except httpx.HTTPError as error:
-            logger.warning("Message for %s not sent: %s", ticket, type(error).__name__)
-    return StepOut(ticket=ticket, status=body.status, sent_to_resident=sent)
+    sent, others_told = False, 0
+    if body.status in BOT_MESSAGE:
+        message = MESSAGES[BOT_MESSAGE[body.status]].format(ticket=ticket, company=job.name)
+        sent = await _tell(job.telegram_chat_id, message, ticket)  # staff-logged tickets have no chat
+        for chat_id in others:  # FR-30: everyone who reported the same problem
+            others_told += await _tell(chat_id, message, ticket)
+    return StepOut(ticket=ticket, status=body.status, sent_to_resident=sent, others_told=others_told)
+
+
+async def _tell(chat_id: int | None, message: str, ticket: str) -> bool:
+    if chat_id is None:
+        return False
+    try:
+        await send_message(chat_id, message)
+        return True
+    except httpx.HTTPError as error:
+        logger.warning("Message for %s not sent: %s", ticket, type(error).__name__)
+        return False
 
 
 def _save_job_photo(job_id: int, user: CurrentUser, data: bytes) -> None:

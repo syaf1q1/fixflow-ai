@@ -1,7 +1,9 @@
 """LangGraph workflow for one complaint (Day 3). Design: docs/WORKFLOWS.md, section 2.
 
 Flow:
-  mask -> classify (AI) -> emergency_rules (code) -> [house_rules_rag] -> route (code) -> draft (AI) -> branch:
+  mask -> classify (AI) -> emergency_rules (code) -> [house_rules_rag] -> route (code) -> same_problem (code + AI)
+       -> draft (AI) -> branch:
+      linked     -> the same common-area problem as an open ticket: joined to it, no draft (FR-30, Day 7)
       auto_reply -> send now (rule quoted), status "auto_replied"
       staff      -> fixed acknowledgement from code, status "open" (or "not_sorted")
       approval   -> wait_for_approval (interrupt), status "waiting_approval"
@@ -28,7 +30,8 @@ from app.ai.llm import call_structured, load_prompt, remove_tags
 from app.ai.masking import mask_personal_data
 from app.ai.routing import decide_route
 from app.ai.rules import apply_emergency_rules
-from app.ai.schemas import Classification, Draft
+from app.ai.same_problem import can_group, candidates_for, candidates_text, chosen
+from app.ai.schemas import Classification, Draft, SameProblemPick
 
 
 class ComplaintState(TypedDict, total=False):
@@ -52,6 +55,8 @@ class ComplaintState(TypedDict, total=False):
     status: str  # new, not_sorted, auto_replied, open, waiting_approval, ...
     final_reply: str  # approval route: the text staff approved, sent to the resident
     decided_by: int  # approval route: staff_users.id
+    same_as: int  # linked: the open ticket with the same common-area problem (FR-30)
+    same_reason: str
 
 
 def mask_node(state: ComplaintState) -> ComplaintState:
@@ -109,6 +114,24 @@ def route_node(state: ComplaintState) -> ComplaintState:
     return {"route": route, "route_reasons": reasons}
 
 
+def same_problem_node(state: ComplaintState) -> ComplaintState:
+    """FR-30: is this the same common-area problem as an open ticket? Code finds candidates, the AI picks one.
+
+    Skipped for everything that is not a common-area problem report going to staff (app/ai/same_problem.py).
+    The AI only sees the masked message and the candidates' AI-written job notes. Any failure -> not linked.
+    """
+    if not can_group(state):
+        return {}
+    block, candidates = candidates_for(state["complaint_id"], state["complaint_type"])
+    if not candidates:
+        return {}
+    prompt = (load_prompt("same_problem").replace("{block}", block or "unknown")
+              .replace("{tickets}", candidates_text(candidates)).replace("{complaint}", state["masked_text"]))
+    pick = call_structured("same_problem", prompt, SameProblemPick, state.get("complaint_id"))
+    match = chosen(candidates, pick.same_as) if pick else None
+    return {"same_as": match.id, "same_reason": pick.reason} if match else {}
+
+
 def draft_node(state: ComplaintState) -> ComplaintState:
     """AI step 3: reply wording + a job note. Skipped when the AI could not sort the complaint."""
     if not state.get("ai_ok"):
@@ -130,6 +153,8 @@ def draft_node(state: ComplaintState) -> ComplaintState:
 def finish_node(state: ComplaintState) -> ComplaintState:
     """Final status. An auto-reply needs both a quoted rule and a draft; otherwise a person takes over."""
     route = state["route"]
+    if state.get("same_as"):
+        return {"status": "linked"}  # app/ai/workflow.py joins it to the main ticket
     if route == "auto_reply" and not state.get("draft_reply"):
         return {"route": "staff", "route_reasons": state["route_reasons"] + ["auto_reply_blocked:no_draft"],
                 "status": "open"}
@@ -157,6 +182,7 @@ def build_graph(checkpointer=None):  # noqa: ANN001, ANN201
     graph.add_node("emergency_rules", emergency_rules_node)
     graph.add_node("house_rules", house_rules_node)
     graph.add_node("route", route_node)
+    graph.add_node("same_problem", same_problem_node)
     graph.add_node("draft", draft_node)
     graph.add_node("finish", finish_node)
     graph.add_node("wait_for_approval", wait_for_approval_node)
@@ -168,7 +194,10 @@ def build_graph(checkpointer=None):  # noqa: ANN001, ANN201
         ["house_rules", "route"],
     )
     graph.add_edge("house_rules", "route")
-    graph.add_edge("route", "draft")
+    graph.add_edge("route", "same_problem")
+    graph.add_conditional_edges(  # a joined report needs no draft: the main ticket already has a job note
+        "same_problem", lambda state: "finish" if state.get("same_as") else "draft", ["finish", "draft"],
+    )
     graph.add_edge("draft", "finish")
     graph.add_conditional_edges(
         "finish", lambda state: "wait_for_approval" if state["status"] == "waiting_approval" else END,
