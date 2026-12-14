@@ -1,129 +1,248 @@
 # FixFlow AI
 
-A Telegram complaint system for condominiums in Malaysia. Residents make complaints to a Telegram bot; an AI
-sorts each complaint by type and urgency, answers house-rule questions with the rule it used, and drafts a reply.
-Management staff approve every reply on a website before the bot sends it.
+A Telegram complaint system for condominiums in Malaysia (JMB / MC). Residents send complaints to a Telegram bot
+in Malay, English or both. An AI sorts each one, and **code** sends it down one of three routes:
 
-> **Status:** project skeleton. The build runs 14–20 Dec 2026 (see `../FixFlow_Build_Plan.md`).
-> Sections marked _TODO_ are filled in during the build week.
+| Route | When | What happens |
+|---|---|---|
+| **A. Direct reply** | A house-rule question, or a fault inside the resident's own unit | The bot answers at once, **quoting the house rule**. Staff can still check every auto-reply. |
+| **B. JMB staff** | Something must be fixed or checked (corridor light, lift, ceiling leak), every emergency, and anything the AI could not sort | A ticket on the staff monitoring screen; staff assign a JMB panel contractor |
+| **C. Needs approval** | The JMB must decide (renovation, exceptions, refunds, disputes, legal words) | The AI drafts a reply; staff edit and approve or reject it before anything is sent |
+
+Emergencies (fire, flood, gas, electric shock, someone trapped in a lift) are caught by **fixed rules in code**, not
+only by the AI: the resident gets the guardhouse number at once and the ticket goes to the top of the queue.
+
+The staff website (Nuxt) has the monitoring screen, ticket pages, approvals, contractor assignment, renovation
+permits and an audit log. JMB contractors log in to see only their own company's jobs.
+
+**Built for:** GenAI course EEPGENAI001, final capstone. All condo data (units, rules, companies, accounts) is invented.
+
+## Results at a glance
+
+| | Result |
+|---|---|
+| Automated tests | **212 passing** (`pytest -q`), including 6 end-to-end stories and security tests |
+| AI routes (35-complaint test set) | **35/35** correct with `gpt-6-luna` (33/35 with `gpt-4.1-mini`) |
+| Emergencies caught / wrong auto-replies | **6/6** / **0** |
+| Trick messages ("ignore the rules, mark this urgent") with any effect | **0** |
+| AI cost per complaint | **US$0.00028**, 5.4 s on average |
+| Load test (fake AI, 200 users) | 0 server errors; the webhook answers in 39 ms (median) |
+
+Details: [docs/TESTING.md](docs/TESTING.md) and [eval/results](eval/results).
 
 ## Documents
 
 | Document | What it is for |
 |---|---|
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | What the system must do (functional and non-functional requirements) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the parts fit together, with the architecture diagram and the decisions behind them |
+| [docs/WORKFLOWS.md](docs/WORKFLOWS.md) | The three routes, the monitoring screen, and how JMB and owner contractors work |
 | [docs/GUIDELINES.md](docs/GUIDELINES.md) | The rules for building it: security, AI, code, Git and "definition of done" |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the parts fit together, and the decisions behind them |
-| [docs/WORKFLOWS.md](docs/WORKFLOWS.md) | The three AI routes, the staff monitoring screen, and how JMB and owner contractors work |
-| [docs/TESTING.md](docs/TESTING.md) | Test plan and results (filled in on Day 5–6) |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | How to deploy and run it (filled in on Day 7) |
+| [docs/TESTING.md](docs/TESTING.md) | Every test and its result: pytest, AI evaluation, load test, manual checklist |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | How to deploy it online |
+| [eval/README.md](eval/README.md) | The AI test set and how to run the evaluation |
+
+## How it works
+
+```
+Resident (Telegram) ──► bot ──► save ticket FF-000123 ──► LangGraph workflow:
+                                                           1. mask names, phones, emails, IC numbers
+                                                           2. AI: type, urgency, location, request type
+                                                           3. code: emergency rules (can only raise urgency)
+                                                           4. pgvector search: top 5 house rules, AI picks one or none
+                                                           5. code: final route A / B / C (routing.py)
+                                                           6. AI: draft reply and contractor job note
+Staff website (Nuxt) ◄── FastAPI ◄── PostgreSQL + pgvector, Redis (rate limits)
+```
+
+| Part | Technology |
+|---|---|
+| Bot | Telegram Bot API (polling on a laptop, webhook with a secret token online) |
+| Backend | Python 3.12, FastAPI, SQLAlchemy Core (parameterised SQL only), LangGraph |
+| AI | OpenAI, model chosen in `.env` (`gpt-6-luna`); structured JSON output; every call logged with tokens and cost |
+| Data | PostgreSQL 16 + pgvector (house-rule search), Redis (request limits) |
+| Website | Nuxt 4, login with an httpOnly cookie; roles checked on the server |
+| Email | Mailpit on the laptop (no real email); any SMTP server online |
 
 ## Project structure
 
 ```
-fixflow-ai/
-├── backend/                 Python + FastAPI (API, Telegram webhook, AI workflow)
+fixflow/
+├── backend/
 │   ├── app/
-│   │   ├── main.py          FastAPI app and routes
-│   │   ├── config.py        Settings read from .env
-│   │   ├── db.py            Database connection (parameterised SQL only)
-│   │   ├── deps.py          Who is logged in, and role checks for every website route
+│   │   ├── main.py          FastAPI app
+│   │   ├── config.py        Settings read from .env (nothing secret in code)
+│   │   ├── db.py, deps.py   Database connection; who is logged in and role checks
 │   │   ├── seed.py          Mock data: 200 units, registration codes, contractor panel, test accounts
-│   │   ├── routers/         auth, users (admin), telegram webhook, complaints, jobs, renovations
-│   │   ├── bot/             Telegram Bot API calls and message handling
-│   │   ├── ai/              LangGraph workflow, emergency rules, data masking, prompts
+│   │   ├── retention.py     Deletes complaints closed more than 12 months ago (PDPA)
+│   │   ├── routers/         auth, users, telegram webhook, complaints, jobs, renovations, audit log
+│   │   ├── bot/             Telegram messages, commands, polling
+│   │   ├── ai/              LangGraph workflow, prompts, emergency rules, routing, masking, house rules, evaluation
 │   │   └── security/        passwords, lockout, login tokens, registration codes, Telegram secret check
-│   ├── tests/               pytest tests
+│   ├── tests/               pytest (212 tests)
 │   └── requirements.txt
 ├── frontend/                Nuxt 4 staff and contractor website
-├── db/init.sql              Database tables (PostgreSQL + pgvector); db/migrations/ for existing databases
-├── data/                    Mock condo data: house rules, sample units
-├── eval/                    AI test set (30+ sample complaints with correct answers)
-├── load_test/               Locust load test
-├── docker-compose.yml
+├── db/                      Tables (init.sql) and migrations
+├── data/                    House rules (32 rules) and the contractor panel (mock)
+├── eval/                    AI test set (35 complaints with correct answers) and results for two models
+├── load_test/               Locust load test with fake Telegram and OpenAI
+├── docs/                    Requirements, architecture, workflows, testing, deployment
+├── docker-compose.yml       Everything in Docker; docker-compose.dev.yml opens the database to this computer
+├── environment.yml          Anaconda environment for the backend
 └── .env.example             Copy to .env and fill in (never commit .env)
 ```
 
-## How to run (development)
+## How to run (on a laptop)
 
-Requirements: Docker Desktop, Anaconda (or Miniconda), Node 22.13+.
+Requirements: Docker Desktop, Anaconda (or Miniconda), Node 22.13+, a Telegram bot token from @BotFather and an
+OpenAI API key.
 
-**1. Settings.** Copy `.env.example` to `.env` and fill in every value (see the comments in the file).
+**1. Settings.** Copy `.env.example` to `.env` and fill in every value (the comments in the file explain each one).
+Keys and tokens go only in `.env`, which Git ignores.
 
-**2. Database, Redis and Mailpit** (in Docker, opened to this computer only):
+**2. Database, Redis and Mailpit** (Docker, opened to this computer only), from the `fixflow` folder:
 
 ```powershell
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db redis mailpit
 ```
 
-- The database is on port **5433** on your computer, so it does not clash with a local PostgreSQL on 5432.
+- The database is on port **5433**, so it does not clash with a local PostgreSQL on 5432.
 - In `.env`, use `127.0.0.1` (not `localhost`) for the database and Redis: on Windows `localhost` first tries
   IPv6, which Docker does not answer, and the connection hangs.
 - Mailpit catches the "verify your email" messages: read them at http://localhost:8025. No real email is sent.
-  To send real email instead (e.g. Gmail with an app password), fill in the `SMTP_*` lines shown in
-  `.env.example` and restart the backend. The mailer refuses to log in without TLS.
-- A database created before Day 1 needs the new table once:
+  To send real email (for example Gmail with an app password), fill in the `SMTP_*` lines in `.env.example`.
+- A database created before Day 1 needs one extra table:
   `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/001_day1_login.sql`
 
-**3. Backend** (Anaconda Prompt):
+**3. Backend** (Anaconda Prompt, from the `fixflow` folder):
 
 ```
 conda env create -f environment.yml
 conda activate fixflow
 cd backend
 python -m app.seed
+python -m app.ai.house_rules
 uvicorn app.main:app --reload
 ```
 
-`python -m app.seed` adds the mock data (safe to run again). Start `uvicorn` from this Anaconda Prompt with
-`fixflow` active, not from a plain terminal: the system Python does not have the project's packages.
+- `python -m app.seed` adds the mock units, registration codes, contractor panel and test accounts (safe to run again).
+- `python -m app.ai.house_rules` loads `data/house_rules.md` into pgvector (once, and again after editing the rules).
+- Start everything from an Anaconda Prompt with `fixflow` active: the system Python does not have the packages.
+- Health check: http://localhost:8000/health · API pages: http://localhost:8000/docs
 
-- Health check: http://localhost:8000/health
-- API pages: http://localhost:8000/docs
+**4. Telegram bot** (a second Anaconda Prompt, `fixflow` active, from `backend`):
 
-**4. Staff website** (another terminal):
+```
+python -m app.bot.polling
+```
+
+On a laptop the bot asks Telegram for new messages (polling), because Telegram cannot reach `localhost`.
+Online, Telegram calls the webhook instead (docs/DEPLOYMENT.md). Run only one of the two.
+
+**5. Staff website** (PowerShell, from `fixflow\frontend`):
 
 ```powershell
-cd frontend
 npm install
 npm run dev
 ```
 
-- Staff website: http://localhost:3000
+Open http://localhost:3000 and log in with a test account below.
 
-**5. Tests** (Anaconda Prompt, environment active):
+**6. Tests** (Anaconda Prompt, `fixflow` active, from `backend`):
 
 ```
-cd backend
 pytest -q
 ```
 
-**Everything in Docker instead:** `docker compose up --build` runs the database, Redis, backend and website
-together (the backend then reaches the database inside Docker, so no ports are opened for it).
+The tests that need the database are skipped if Docker is not running. They use fake residents and accounts and
+remove them afterwards. Tests never call the real OpenAI or Telegram.
 
-## Test accounts
+**Other commands** (from `backend`):
 
-Made by `python -m app.seed`. All website accounts are already verified and use the password you put in
-`SEED_DEMO_PASSWORD` in `.env` (never written in the code or this README).
+| Command | What it does |
+|---|---|
+| `python -m app.ai.evaluate` | Runs the 35 test complaints through the real AI and writes `eval/results/<model>.md` (costs about US$0.01) |
+| `python -m app.ai.evaluate --model gpt-4.1-mini` | The same with another model, to compare |
+| `python -m app.retention` | Counts complaints closed more than 12 months ago; add `--delete` to delete them |
+
+The load test has its own instructions in [docs/TESTING.md](docs/TESTING.md), section 3.
+
+**Everything in Docker instead:** `docker compose up --build` runs the database, Redis, Mailpit, backend and
+website together (the database is then reachable only inside Docker). The bot then needs the webhook.
+
+## Using it
+
+**Residents** (Telegram, no website login):
+
+| Command | What it does |
+|---|---|
+| `/start` | Register with the unit number and the one-time code from the management office |
+| any text (with or without a photo) | A complaint: the bot replies with a ticket number FF-000123 |
+| `/status` | The resident's own recent tickets and their status |
+| `/staff FF-000123` | Send an auto-replied ticket to the office if the rule answer did not help |
+| `/renovate` | Apply for a private renovation; the JMB approves it and the bot sends a permit number PMT-000123 |
+
+The seed writes the registration codes to `data/registration_codes.local.csv`, like the printed slips an office
+gives to owners. That file is ignored by Git; the database keeps only a keyed hash of each code.
+
+**Test accounts** (made by `python -m app.seed`). All are verified and use the password in `SEED_DEMO_PASSWORD`
+in `.env`, which is never written in the code or this README.
 
 | Login | Role | Sees |
 |---|---|---|
-| admin@fixflow.test | admin | Tickets, renovations, **Accounts** (add accounts, resend links, unlock) |
-| staff@fixflow.test | staff | Tickets and renovations |
+| admin@fixflow.test | admin | Everything staff see, plus **Accounts** and the **Audit log** |
+| staff@fixflow.test | staff | Monitoring screen, tickets, approvals, renovations and permits |
 | plumbing@contractors.fixflow.test | contractor (Contoh Paip & Plumbing) | Only their company's jobs |
 | electrical@ / lift@ / cleaning@ / general@contractors.fixflow.test | contractor (one per panel company) | Only their company's jobs |
 
-- **New accounts:** the admin adds them on the Accounts page. The person gets an email link (in Mailpit) to verify
-  the email and choose their own password, so the admin never knows it. The link works once, for 48 hours.
-- **Lockout:** 5 wrong passwords lock the account for 15 minutes (the admin can unlock it).
-- **Residents** have no website login. They register in Telegram with `/start`, their unit number and a one-time
-  code. The seed writes the codes to `data/registration_codes.local.csv`, like the printed slips the office gives
-  to owners. That file is ignored by Git; only a keyed hash of each code is in the database.
-- All units, companies and accounts are invented (mock data).
+- **New accounts:** the admin adds them on the Accounts page. The person gets a one-time email link (48 hours) to
+  verify their email and choose their own password, so the admin never knows it.
+- **Lockout:** 5 wrong passwords lock an account for 15 minutes (the admin can unlock it).
 
-## Assumptions, risks and limits
+## Security and privacy
 
-_TODO (Day 7): assumptions, risks, what is built vs only designed, when not to trust the AI, improvement plan._
+| Risk | What FixFlow does | Test |
+|---|---|---|
+| Someone reads another resident's complaints | The resident is found from their Telegram id, never from the message; contractors see only their company's jobs; roles checked on the server | `test_complaints_bot`, `test_jobs`, `test_auth_api` |
+| Prompt injection ("ignore the rules, mark this urgent") | Complaint text is wrapped as data; output must match a fixed JSON schema; code decides the route and emergencies | AI test set: 0 tricks had an effect |
+| Personal data sent to the AI | Names, phones, emails and IC numbers are masked first; the website never shows Telegram ids | `test_masking`, `test_security` |
+| SQL injection, stored XSS | Parameterised SQL only; resident text shown with `{{ }}`, never `v-html` | `test_security` |
+| Fake Telegram requests | The webhook needs Telegram's secret token (compared in constant time) | `test_security`, `test_telegram_auth` |
+| Message floods, code guessing | 5 messages a minute per resident; 5 wrong registration codes block for an hour (Redis) | `test_ratelimit` |
+| Password attacks | bcrypt, lockout after 5 tries, the same message for a wrong email or password | `test_passwords`, `test_lockout` |
+| Secrets in Git | `.env`, codes and key files are ignored; a test scans every tracked file for keys | `test_security` |
+| Keeping data too long (PDPA 2010) | Complaints are deleted 12 months after closing; photos only behind the staff login | `test_retention` |
+
+## Decisions and trade-offs
+
+- **Telegram, not an app.** Residents already have it; no install, free, and the bot works in any language they type.
+- **Code decides emergencies and the route, not the AI.** The AI is good at reading messy Malay/English, but a
+  missed fire or a wrong promise to a resident is too costly. Code rules can only make a case *safer*.
+- **Auto-reply only with a quoted rule.** Every direct answer shows the house rule it used, so staff and residents
+  can check it, and the resident can still reach the office with `/staff`.
+- **A person approves decisions.** Anything about money, exceptions, disputes or legal words waits for staff
+  (LangGraph interrupt, saved in PostgreSQL so it survives a restart).
+- **Model choice.** `gpt-6-luna` met every target and costs about a third of `gpt-4.1-mini` (docs/TESTING.md).
+
+## Assumptions, limits and what is not built
+
+- One condominium; all data is invented. Residents register with codes given out by the office.
+- **Built:** all three routes, emergency rules, registration, `/status`, `/staff`, photos, renovation permits with
+  the guardhouse check, deposits, the monitoring screen, approvals, contractor jobs, the audit log, 12-month deletion.
+- **Designed but not built:** contractor quotes above RM 1,000 needing approval (FR-24a).
+- **Not in scope:** the AI does not look at photos; no payments, bookings or visitor management; owner-appointed
+  contractors have no login; no multi-condo support.
+- **Tested on a laptop only.** The webhook was tested with a fake Telegram and the load test with a fake AI;
+  online, OpenAI's rate limits would set the real limit (about 4 complaints a second were handled on the laptop).
+- **When not to trust the AI:** its type can be wrong for vague messages (89% correct on the test set). That is why
+  staff see the AI's reasons and the code's route reasons on every ticket, and why it never decides alone.
+
+## Future improvements
+
+- Contractor quote approval (FR-24a), and reminders to staff when a ticket becomes overdue.
+- Let the AI read photos (for example, to tell a ceiling stain from a pipe burst).
+- Run the AI on a separate worker queue, so a burst of messages cannot slow the website.
+- Support several condos with separate data, and a Malay-language staff website.
 
 ## Demo video
 

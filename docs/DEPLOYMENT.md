@@ -15,7 +15,11 @@ _Filled in on Day 7. Outline:_
    ```powershell
    curl.exe -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" -d "url=<PUBLIC_URL>/telegram/webhook" -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
    ```
-4. Load the house rules into the database: _TODO (script name)_.
+4. Add the mock data and load the house rules into pgvector:
+   ```
+   docker compose exec backend python -m app.seed
+   docker compose exec backend python -m app.ai.house_rules
+   ```
 5. Open the staff website and log in with the admin account.
 
 ## 3. Production notes
