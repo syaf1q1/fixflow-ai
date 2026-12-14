@@ -4,7 +4,7 @@
 
 | Area | Result |
 |---|---|
-| Automated tests (`pytest -q`) | **209 passed**, 0 failed (14 Dec 2026) |
+| Automated tests (`pytest -q`) | **212 passed**, 0 failed (14 Dec 2026) |
 | End-to-end stories (fake AI) | 6/6: routes A, B with contractor, C, emergency, renovation permit, audit log |
 | AI: emergencies caught | **6/6 (100%)**, 0 false emergencies |
 | AI: wrong auto-replies | **0** of 35 |
@@ -54,6 +54,7 @@ is not running; their test accounts are deleted afterwards.
 | Message flood: one warning, then ignored, nothing saved; Redis down does not stop the bot | NFR-08 | Passing (`test_ratelimit`) |
 | Webhook: missing, wrong or empty secret → 403 and the bot code never runs | NFR-06 | Passing (`test_security`) |
 | Webhook answers Telegram at once, even if the bot code fails; the log never shows the bot token | NFR-06, NFR-08 | Passing (`test_security`) |
+| Closed complaints are deleted 12 months after closing, with timeline, jobs, photos and AI state; open ones never; counting changes nothing | NFR-09, PDPA | Passing (`test_retention`) |
 | Website API never returns Telegram ids | NFR-01, PDPA | Passing (`test_security`) |
 | Only the staff website origin may call the API with the login cookie (CORS) | NFR-01 | Passing (`test_security`) |
 | No `v-html` anywhere in the website (stored XSS) | NFR-05 | Passing (`test_security`) |

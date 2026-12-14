@@ -21,4 +21,10 @@ _Filled in on Day 7. Outline:_
 ## 3. Production notes
 - Only the backend's HTTPS port is public; PostgreSQL and Redis are on the internal Docker network only.
 - Back up the database daily, and encrypt the backups.
-- Delete closed complaints after 12 months (scheduled job): _TODO_.
+- Delete closed complaints after 12 months (NFR-09, PDPA 2010): run once a day, for example with cron at 3 am:
+  ```
+  0 3 * * * cd /opt/fixflow && docker compose exec -T backend python -m app.retention --delete
+  ```
+  `python -m app.retention` without `--delete` only counts. Open tickets are never deleted. AI cost rows and
+  the audit log are kept (no resident text); the audit log gets a `retention_delete` row with the number deleted.
+  `RETENTION_MONTHS` in `.env` changes the 12 months, if the JMB's policy is different.
