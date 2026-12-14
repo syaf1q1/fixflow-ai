@@ -1,22 +1,46 @@
-"""What the bot does with each Telegram update (Day 2). Messages are in Malay and English.
+"""What the bot does with each Telegram update. Messages are in Malay and English.
 
 Fixed messages live here, in code. The bot never sends AI text unless it is an auto-reply with a quoted
 house rule, or a reply that staff approved (docs/WORKFLOWS.md, section 2).
 """
 
+import re
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+
+from sqlalchemy import Connection, text
+
+from app.audit import audit
+from app.bot.telegram_api import send_message
+from app.config import load_settings
+from app.db import get_engine
+from app.renovation import check_renovation
+from app.security.codes import code_matches
+from app.sla import sla_due
 
 # Mock guardhouse number for the demo. Replace with the condo's real number in a real deployment.
 GUARDHOUSE_PHONE = "03-0000 0000"
 
 MESSAGES = {
     "welcome": (
-        "Selamat datang ke FixFlow. Sila hantar nombor unit dan kod pendaftaran anda, contoh: A-12-03 482913\n"
-        "Welcome to FixFlow. Please send your unit number and registration code, e.g. A-12-03 482913"
+        "Selamat datang ke FixFlow. Sila hantar nombor unit dan kod pendaftaran anda, contoh: A-12-03 K7QM-3XPA\n"
+        "Welcome to FixFlow. Please send your unit number and registration code, e.g. A-12-03 K7QM-3XPA"
+    ),
+    "registered": (
+        "Pendaftaran berjaya untuk unit {unit}. Taip aduan anda bila-bila masa.\n"
+        "Registration complete for unit {unit}. Type your complaint any time."
+    ),
+    "wrong_code": (
+        "Nombor unit atau kod tidak betul, atau kod sudah digunakan. Semak slip dari pejabat pengurusan.\n"
+        "The unit number or code is wrong, or the code was already used. Check the slip from the management office."
+    ),
+    "already_registered": (
+        "Anda sudah berdaftar untuk unit {unit}. Taip aduan anda, atau /status untuk tiket anda.\n"
+        "You are already registered for unit {unit}. Type your complaint, or /status for your tickets."
     ),
     "not_registered": (
-        "Anda belum berdaftar. Taip /start untuk mendaftar.\n"
-        "You are not registered yet. Type /start to register."
+        "Anda belum berdaftar. Hantar nombor unit dan kod anda, contoh: A-12-03 K7QM-3XPA\n"
+        "You are not registered yet. Send your unit number and code, e.g. A-12-03 K7QM-3XPA"
     ),
     "received": (
         "Aduan anda telah diterima: {ticket}. Pejabat pengurusan akan mengemas kini anda di sini.\n"
@@ -35,17 +59,114 @@ MESSAGES = {
         "{ticket} has been sent to the office staff."
     ),
     "renovate_start": (
-        "Permohonan ubah suai. Sila hantar: kerja, nama syarikat kontraktor, tarikh mula, tarikh tamat, bilangan pekerja.\n"
-        "Renovation application. Please send: the work, contractor company name, start date, end date, number of workers."
+        "Permohonan ubah suai (kontraktor anda sendiri). Salin mesej di bawah, isi, dan hantar semula dalam SATU mesej.\n"
+        "Renovation application (your own contractor). Copy the message below, fill it in, and send it back as ONE message.\n\n"
+        "/renovate\n"
+        "Kerja / Work: \n"
+        "Kontraktor / Contractor: \n"
+        "Mula / Start: DD/MM/YYYY\n"
+        "Tamat / End: DD/MM/YYYY\n"
+        "Pekerja / Workers: "
+    ),
+    "renovate_missing": (
+        "Permohonan belum lengkap. Sila isi: {fields}. Taip /renovate untuk borang.\n"
+        "The application is not complete. Please fill in: {fields}. Type /renovate for the form."
+    ),
+    "renovate_too_long": (
+        "Terlalu panjang: kerja maksimum 1000 aksara, kontraktor maksimum 150.\n"
+        "Too long: work at most 1,000 characters, contractor at most 150."
+    ),
+    "renovate_problems": (
+        "Permohonan belum dihantar. Sila betulkan dan hantar semula:\n"
+        "The application was not sent. Please fix this and send it again:\n{problems}"
     ),
     "renovate_received": (
-        "Permohonan {ticket} diterima dan akan disemak oleh pengurusan.\n"
-        "Application {ticket} received. The management will review it."
+        "Permohonan {number} diterima ({start} hingga/to {end}) dan akan disemak oleh pengurusan.\n"
+        "Application {number} received ({start} to {end}). The management will review it."
     ),
+    "staff_usage": (
+        "Taip /staff dengan nombor tiket, contoh: /staff FF-000123\n"
+        "Type /staff with the ticket number, e.g. /staff FF-000123"
+    ),
+    "ticket_not_found": (
+        "Tiket {ticket} tidak dijumpai dalam tiket anda. Taip /status untuk senarai.\n"
+        "Ticket {ticket} is not one of your tickets. Type /status for the list."
+    ),
+    "already_with_staff": (
+        "{ticket} sudah bersama staf pejabat. Taip /status untuk melihat kemajuan.\n"
+        "{ticket} is already with the office staff. Type /status to see its progress."
+    ),
+    "help": (
+        "Taip aduan anda dalam satu mesej. Arahan: /status (tiket anda), /staff FF-000123, /renovate\n"
+        "Type your complaint in one message. Commands: /status (your tickets), /staff FF-000123, /renovate"
+    ),
+    "text_only": (
+        "Sila taip aduan anda sebagai teks. Gambar boleh dihantar tidak lama lagi.\n"
+        "Please type your complaint as text. Photos will be supported soon."
+    ),
+    "too_long": (
+        "Mesej terlalu panjang (maksimum {limit} aksara). Sila ringkaskan.\n"
+        "Message too long (maximum {limit} characters). Please shorten it."
+    ),
+    "no_tickets": (
+        "Anda belum ada tiket. Taip aduan anda untuk membuat satu.\n"
+        "You have no tickets yet. Type your complaint to make one."
+    ),
+    "status_header": "Tiket anda / Your tickets (unit {unit}):",
     "too_many": (
         "Terlalu banyak mesej. Sila cuba sebentar lagi.\n"
         "Too many messages. Please try again in a moment."
     ),
+}
+
+# "A-12-03 K7QM-3XPA", also accepts "A-12-03,K7QM-3XPA", "a-12-3 k7qm3xpa" or "A-12-03 K7QM 3XPA"
+_REGISTRATION = re.compile(
+    r"^\s*([A-Za-z])\s*-\s*(\d{1,2})\s*-\s*(\d{1,2})\s*[\s,;]\s*([A-Za-z0-9]{4})[\s-]?([A-Za-z0-9]{4})\s*$"
+)
+
+# What residents see for each status in /status (Malay / English).
+STATUS_LABELS = {
+    "new": "Diterima / Received",
+    "not_sorted": "Diterima / Received",
+    "auto_replied": "Dijawab / Answered",
+    "open": "Dengan pejabat / With the office",
+    "waiting_approval": "Menunggu kelulusan / Waiting for approval",
+    "approved": "Diluluskan / Approved",
+    "rejected": "Ditolak / Rejected",
+    "assigned": "Kontraktor dilantik / Contractor assigned",
+    "in_progress": "Sedang dibaiki / Being fixed",
+    "done": "Siap / Done",
+    "closed": "Ditutup / Closed",
+}
+STATUS_LIMIT = 5  # newest tickets shown by /status
+MALAYSIA_TIME = timezone(timedelta(hours=8))  # the database stores UTC; residents read Malaysia time
+UTC_TIME = timezone.utc
+
+# /staff FF-000123  (also "/staff ff123")
+_STAFF = re.compile(r"^/staff(?:@\w+)?\s+FF-?0*(\d{1,9})\s*$", re.IGNORECASE)
+
+# Renovation form: label words in Malay or English -> field name
+RENOVATION_FIELDS = {
+    "work": ("kerja", "work"),
+    "contractor": ("kontraktor", "contractor"),
+    "start": ("mula", "start"),
+    "end": ("tamat", "end"),
+    "workers": ("pekerja", "workers"),
+}
+RENOVATION_LABELS = {
+    "work": "Kerja / Work",
+    "contractor": "Kontraktor / Contractor",
+    "start": "Mula / Start",
+    "end": "Tamat / End",
+    "workers": "Pekerja / Workers",
+}
+# Plain words for the code checks in app/renovation.py
+PROBLEM_TEXT = {
+    "start_too_soon (Rule 1.2)": "- Mula sekurang-kurangnya 7 hari dari hari ini / Start at least 7 days from today (Rule 1.2)",
+    "end_before_start": "- Tarikh tamat sebelum tarikh mula / The end date is before the start date",
+    "too_long (Rule 1.5)": "- Maksimum 90 hari / At most 90 days (Rule 1.5)",
+    "no_workers": "- Sekurang-kurangnya 1 pekerja / At least 1 worker",
+    "too_many_workers (Rule 1.4)": "- Maksimum 10 pekerja / At most 10 workers (Rule 1.4)",
 }
 
 
@@ -53,19 +174,256 @@ def ticket_no(complaint_id: int) -> str:
     return f"FF-{complaint_id:06d}"
 
 
+def parse_registration(message_text: str) -> tuple[str, str] | None:
+    """Returns (unit_no, code) like ("A-12-03", "K7QM3XPA"), or None if the text is not a registration."""
+    match = _REGISTRATION.match(message_text)
+    if not match:
+        return None
+    block, floor, unit, code_a, code_b = match.groups()
+    return f"{block.upper()}-{int(floor):02d}-{int(unit):02d}", code_a + code_b
+
+
+def find_resident(conn: Connection, telegram_user_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        text(
+            "SELECT r.id, r.unit_id, u.unit_no FROM residents r JOIN units u ON u.id = r.unit_id "
+            "WHERE r.telegram_user_id = :t"
+        ),
+        {"t": telegram_user_id},
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def register(conn: Connection, telegram_user_id: int, chat_id: int, unit_no: str, code: str) -> bool:
+    """FR-01: the code must belong to this unit, be unused and not expired. It works once only."""
+    unit_id = conn.execute(text("SELECT id FROM units WHERE unit_no = :u"), {"u": unit_no}).scalar()
+    codes = []
+    if unit_id is not None:
+        codes = conn.execute(
+            text(
+                "SELECT id, code_hash FROM registration_codes "
+                "WHERE unit_id = :u AND used_at IS NULL AND expires_at > now() FOR UPDATE"
+            ),
+            {"u": unit_id},
+        ).all()
+    match = next((row for row in codes if code_matches(code, row.code_hash)), None)
+    if match is None:
+        audit(conn, "resident", None, "register_failed", f"unit:{unit_no}")
+        return False
+    conn.execute(text("UPDATE registration_codes SET used_at = now() WHERE id = :id"), {"id": match.id})
+    resident_id = conn.execute(
+        text(
+            "INSERT INTO residents (unit_id, telegram_user_id, telegram_chat_id) VALUES (:u, :t, :c) RETURNING id"
+        ),
+        {"u": unit_id, "t": telegram_user_id, "c": chat_id},
+    ).scalar_one()
+    audit(conn, "resident", resident_id, "registered", f"unit:{unit_no}")
+    return True
+
+
+def renovation_no(application_id: int) -> str:
+    return f"RN-{application_id:06d}"
+
+
+def send_to_staff(conn: Connection, resident: dict[str, Any], message_text: str) -> str:
+    """/staff FF-000123: "the auto-reply did not help". Only the resident's OWN auto-replied ticket moves to staff."""
+    match = _STAFF.match(message_text)
+    if not match:
+        return MESSAGES["staff_usage"]
+    complaint_id = int(match.group(1))
+    ticket = ticket_no(complaint_id)
+    row = conn.execute(
+        text("SELECT id, status, urgency FROM complaints WHERE id = :c AND resident_id = :r FOR UPDATE"),
+        {"c": complaint_id, "r": resident["id"]},
+    ).mappings().first()
+    if row is None:  # someone else's ticket gets the same answer as a missing one (no hints)
+        return MESSAGES["ticket_not_found"].format(ticket=ticket)
+    if row["status"] != "auto_replied":
+        return MESSAGES["already_with_staff"].format(ticket=ticket)
+    conn.execute(
+        text(
+            "UPDATE complaints SET status = 'open', route = 'staff', sla_due_at = :due, "
+            "route_reasons = array_append(COALESCE(route_reasons, '{}'), 'Resident asked for staff (/staff)') "
+            "WHERE id = :c"
+        ),
+        {"due": sla_due(datetime.now(UTC_TIME), row["urgency"]), "c": complaint_id},
+    )
+    conn.execute(
+        text(
+            "INSERT INTO complaint_events (complaint_id, actor_type, actor_id, event) "
+            "VALUES (:c, 'resident', :r, 'sent_to_staff')"
+        ),
+        {"c": complaint_id, "r": resident["id"]},
+    )
+    audit(conn, "resident", resident["id"], "send_to_staff", f"complaint:{complaint_id}")
+    return MESSAGES["sent_to_staff"].format(ticket=ticket)
+
+
+def parse_date(value: str) -> date | None:
+    """Accepts 05/01/2027, 5-1-2027 or 2027-01-05."""
+    for pattern in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value.strip(), pattern).date()
+        except ValueError:
+            continue
+    return None
+
+
+def parse_renovation(message_text: str) -> dict[str, str]:
+    """Reads the "Label: value" lines of the /renovate form. Unknown lines are ignored."""
+    fields: dict[str, str] = {}
+    for line in message_text.splitlines()[1:]:  # line 1 is "/renovate"
+        label, colon, value = line.partition(":")
+        if not colon or not value.strip():
+            continue
+        words = re.findall(r"[a-z]+", label.lower())
+        for field, aliases in RENOVATION_FIELDS.items():
+            if any(word in aliases for word in words):
+                fields[field] = value.strip()
+                break
+    return fields
+
+
+def renovation_form(message_text: str) -> str | None:
+    """The form from the "/renovate" line onwards, even if the resident also copied the bot's instructions above it."""
+    lines = message_text.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip().lower().startswith("/renovate"):
+            return "\n".join(lines[index:])
+    return None
+
+
+def apply_renovation(conn: Connection, resident: dict[str, Any], message_text: str) -> str:
+    """FR-26: code checks the form and the dates (Rules 1.2, 1.4, 1.5); staff approve later on the website."""
+    fields = parse_renovation(message_text)
+    if not fields:
+        return MESSAGES["renovate_start"]  # just "/renovate": send the form
+
+    start = parse_date(fields.get("start", ""))
+    end = parse_date(fields.get("end", ""))
+    workers = int(fields["workers"]) if fields.get("workers", "").isdigit() else None
+    missing = [
+        RENOVATION_LABELS[name]
+        for name, ok in (
+            ("work", bool(fields.get("work"))),
+            ("contractor", bool(fields.get("contractor"))),
+            ("start", start is not None),
+            ("end", end is not None),
+            ("workers", workers is not None),
+        )
+        if not ok
+    ]
+    if missing:
+        return MESSAGES["renovate_missing"].format(fields=", ".join(missing))
+    if len(fields["work"]) > 1000 or len(fields["contractor"]) > 150:
+        return MESSAGES["renovate_too_long"]
+
+    problems = check_renovation(datetime.now(MALAYSIA_TIME).date(), start, end, workers)
+    if problems:
+        return MESSAGES["renovate_problems"].format(problems="\n".join(PROBLEM_TEXT.get(p, p) for p in problems))
+
+    application_id = conn.execute(
+        text(
+            "INSERT INTO renovation_applications "
+            "(resident_id, unit_id, work_description, contractor_company, workers, start_date, end_date, code_problems) "
+            "VALUES (:r, :u, :w, :c, :n, :s, :e, '{}') RETURNING id"
+        ),
+        {"r": resident["id"], "u": resident["unit_id"], "w": fields["work"], "c": fields["contractor"],
+         "n": workers, "s": start, "e": end},
+    ).scalar_one()
+    audit(conn, "resident", resident["id"], "apply_renovation", f"renovation:{application_id}")
+    # TODO (Day 3): the AI writes a short summary for staff (ai_summary).
+    return MESSAGES["renovate_received"].format(
+        number=renovation_no(application_id), start=f"{start:%d/%m/%Y}", end=f"{end:%d/%m/%Y}"
+    )
+
+
+def save_complaint(conn: Connection, resident_id: int, complaint_text: str) -> int:
+    """FR-02: one message = one ticket. The AI workflow (Day 3) will sort it; for now it waits as "new"."""
+    complaint_id = conn.execute(
+        text("INSERT INTO complaints (resident_id, text) VALUES (:r, :t) RETURNING id"),
+        {"r": resident_id, "t": complaint_text},
+    ).scalar_one()
+    conn.execute(
+        text(
+            "INSERT INTO complaint_events (complaint_id, actor_type, actor_id, event) "
+            "VALUES (:c, 'resident', :r, 'created')"
+        ),
+        {"c": complaint_id, "r": resident_id},
+    )
+    audit(conn, "resident", resident_id, "create_complaint", f"complaint:{complaint_id}")
+    return complaint_id
+
+
+def status_text(conn: Connection, resident: dict[str, Any]) -> str:
+    """FR-04 / NFR-01: only this resident's own tickets (resident id from the login, never from the message)."""
+    rows = conn.execute(
+        text(
+            "SELECT id, text, status, created_at FROM complaints WHERE resident_id = :r "
+            "ORDER BY created_at DESC LIMIT :n"
+        ),
+        {"r": resident["id"], "n": STATUS_LIMIT},
+    ).mappings().all()
+    if not rows:
+        return MESSAGES["no_tickets"]
+    lines = [MESSAGES["status_header"].format(unit=resident["unit_no"])]
+    for row in rows:
+        preview = row["text"] if len(row["text"]) <= 40 else row["text"][:40] + "..."
+        lines.append(
+            f"\n{ticket_no(row['id'])} - {row['created_at'].astimezone(MALAYSIA_TIME):%d/%m %H:%M}\n"
+            f"{STATUS_LABELS.get(row['status'], row['status'])}\n\"{preview}\""
+        )
+    return "\n".join(lines)
+
+
+def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_text: str) -> str:
+    """Decides the reply. Works only with the database, so it can be tested without Telegram."""
+    resident = find_resident(conn, telegram_user_id)
+
+    if message_text.startswith("/start"):
+        if resident:
+            return MESSAGES["already_registered"].format(unit=resident["unit_no"])
+        return MESSAGES["welcome"]
+
+    if resident is None:
+        parsed = parse_registration(message_text)
+        if parsed is None:
+            return MESSAGES["not_registered"]
+        unit_no, code = parsed
+        if register(conn, telegram_user_id, chat_id, unit_no, code):
+            return MESSAGES["registered"].format(unit=unit_no)
+        return MESSAGES["wrong_code"]
+
+    if message_text.startswith("/status"):
+        return status_text(conn, resident)
+    if message_text.startswith("/staff"):
+        return send_to_staff(conn, resident, message_text)
+    form = renovation_form(message_text)
+    if form is not None:
+        return apply_renovation(conn, resident, form)
+    if message_text.startswith("/"):
+        return MESSAGES["help"]
+    if not message_text:
+        return MESSAGES["text_only"]  # photo, sticker or voice note; photos come in Day 2, step 5
+
+    limit = load_settings().max_complaint_chars
+    if len(message_text) > limit:
+        return MESSAGES["too_long"].format(limit=limit)
+
+    complaint_id = save_complaint(conn, resident["id"], message_text)
+    # TODO (Day 3): start the AI workflow here; it picks the route and the reply.
+    return MESSAGES["received"].format(ticket=ticket_no(complaint_id))
+
+
 async def handle_update(update: dict[str, Any]) -> None:
-    # TODO (Day 2):
-    #   message = update.get("message") or {}; telegram_user_id = message["from"]["id"]
-    #   1. rate limit per telegram_user_id (Redis)                         -> MESSAGES["too_many"]
-    #   2. "/start" or a registration reply                                -> register (code used once only)
-    #   3. unregistered user, anything else                                -> MESSAGES["not_registered"]
-    #   4. "/status"                                                       -> this resident's tickets only
-    #   5. "/staff FF-000123"                                              -> only the resident's OWN auto-replied
-    #                                                                         ticket; status -> open; "sent_to_staff"
-    #   6. "/renovate"                                                     -> ask the questions, check dates with
-    #                                                                         app.renovation.check_renovation, save,
-    #                                                                         status waiting_approval
-    #   7. text (max 2,000 characters)                                     -> save complaint, start AI workflow
-    #                                                                         (the workflow sends the reply/ack)
-    #   8. photo (JPEG/PNG, max 5 MB)                                       -> attach to the latest complaint
-    raise NotImplementedError
+    message = update.get("message")
+    # Only private chats with a person (the bot cannot join groups; see BotFather /setjoingroups).
+    if not message or message.get("chat", {}).get("type") != "private" or "from" not in message:
+        return
+    chat_id = message["chat"]["id"]
+    message_text = (message.get("text") or "").strip()
+
+    # Database work first, in one transaction; the Telegram call happens after it is saved.
+    with get_engine().begin() as conn:
+        reply = reply_for(conn, message["from"]["id"], chat_id, message_text)
+    await send_message(chat_id, reply)

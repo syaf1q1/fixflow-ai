@@ -1,14 +1,16 @@
 """Telegram webhook. Telegram sends every resident message here as JSON (an "Update")."""
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
 from app.config import load_settings
+from app.bot.handlers import handle_update
 from app.security.telegram_auth import is_valid_telegram_secret
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
-
+logger = logging.getLogger(__name__)
 
 @router.post("/webhook")
 async def webhook(
@@ -21,11 +23,13 @@ async def webhook(
 
     update = await request.json()
 
-    # TODO (Day 2): pass the update to app.bot.handlers.handle_update(update, db)
-    #   - /start  -> registration (unit number + one-time code, FR-01)
-    #   - text    -> new complaint (FR-02), rate limited per Telegram user (NFR-08)
-    #   - photo   -> attach to the latest complaint (FR-03)
-    #   - /status -> the resident's own complaints only (FR-04, NFR-01)
+    # Used when FixFlow runs online. On the laptop, app/bot/polling.py calls handle_update instead.
+    try:
+        await handle_update(update)
+    except Exception as error:  # noqa: BLE001
+        # Log the type only: Telegram errors contain the bot token in the URL.
+        logger.error("Telegram update failed: %s", type(error).__name__)
+
     _ = update
 
     # Always answer 200 quickly, or Telegram will resend the same update.
