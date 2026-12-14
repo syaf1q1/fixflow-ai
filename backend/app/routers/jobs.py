@@ -6,6 +6,7 @@ Contractors see the unit, the area and the job note only: never the resident's n
 """
 
 import logging
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
@@ -21,6 +22,7 @@ from app.bot.telegram_api import send_message
 from app.config import load_settings
 from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
+from app.sla import is_overdue, sla_due
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,8 @@ FINISHED_TICKET = ("closed", "rejected")
 
 _JOBS_SQL = """
 SELECT j.id, j.complaint_id, j.status, j.contractor_note, j.photo_path IS NOT NULL AS has_photo, j.updated_at,
-       c.complaint_type, c.urgency, c.location, c.job_note, c.created_at, u.unit_no, u.block
+       c.complaint_type, c.urgency, c.location, c.job_note, c.created_at, c.status AS ticket_status,
+       u.unit_no, u.block
 FROM jobs j
 JOIN complaints c ON c.id = j.complaint_id
 LEFT JOIN residents r ON r.id = c.resident_id
@@ -46,6 +49,17 @@ WHERE j.company_id = :company
 ORDER BY (j.status IN ('done', 'verified')), j.id DESC
 LIMIT 100
 """
+
+
+OPEN_JOB_STATUSES = ("assigned", "accepted", "in_progress")
+
+
+def where_text(unit_no: str | None, block: str | None, location: str | None) -> str:
+    """Where the contractor must go. A ticket logged by staff may have no unit (a common-area report)."""
+    area = " – common area" if location == "common_area" else ""
+    if unit_no is None:
+        return "Common area (no unit given – see the job note)" if location != "own_unit" else "No unit given"
+    return f"{unit_no} (Block {block}){area}"
 
 
 def _company(user: CurrentUser) -> int:
@@ -58,6 +72,7 @@ def _company(user: CurrentUser) -> int:
 def my_jobs(conn: Connection = Depends(get_db), user: CurrentUser = Depends(contractor_only)) -> list[dict[str, Any]]:
     """This contractor company's jobs: open ones first."""
     rows = conn.execute(text(_JOBS_SQL), {"company": _company(user)}).mappings().all()
+    now = datetime.now(UTC)
     return [
         {
             "id": r["id"],
@@ -66,8 +81,11 @@ def my_jobs(conn: Connection = Depends(get_db), user: CurrentUser = Depends(cont
             "next_step": NEXT_STEP.get(r["status"]),
             "type": r["complaint_type"],
             "urgency": r["urgency"],
-            "where": f"{r['unit_no']} (Block {r['block']})"
-                     + (" – common area" if r["location"] == "common_area" else ""),
+            "where": where_text(r["unit_no"], r["block"], r["location"]),
+            # The office's due time for the ticket (from its urgency, app/sla.py). Overdue only while still open.
+            "due_at": sla_due(r["created_at"], r["urgency"]),
+            "overdue": r["status"] in OPEN_JOB_STATUSES and is_overdue(r["created_at"], r["urgency"],
+                                                                       r["ticket_status"], now),
             "job_note": r["job_note"],
             "contractor_note": r["contractor_note"],
             "has_photo": r["has_photo"],

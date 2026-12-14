@@ -7,6 +7,7 @@ Telegram ids, names and phone numbers are never returned (PDPA).
 
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -25,7 +26,9 @@ from app.bot.handlers import MESSAGES, ticket_no
 from app.bot.telegram_api import send_message
 from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
+from app.mailer import can_deliver, send_new_job_email
 from app.photos import UPLOAD_DIR
+from app.routers.jobs import where_text
 from app.sla import FINISHED_STATUSES, is_overdue, queue_sort_key, sla_due
 
 logger = logging.getLogger(__name__)
@@ -464,16 +467,37 @@ def panel_companies(complaint_id: int, conn: Connection = Depends(get_db)) -> li
     return [{**company, "suggested": company["trade"] == trade} for company in companies]
 
 
+@dataclass(frozen=True)
+class Assigned:
+    chat_id: int | None
+    company: str
+    emails: list[str]  # the company's verified contractor logins that mail can reach
+    job_email: dict[str, str]  # what the new-job email says (no resident details)
+
+
+class AssignedOut(SentOut):
+    contractor_emails: int  # how many contractor logins are emailed about the new job (0: phone the company)
+
+
+def _email_contractor(to: str, job: dict[str, str]) -> None:
+    """Runs after the answer. The job is already saved and on the contractor's page, so a mail error only logs."""
+    try:
+        send_new_job_email(to, **job)
+    except Exception as error:  # noqa: BLE001 - SMTP down, wrong settings: never undo the assignment
+        logger.warning("New-job email for %s not sent: %s", job["ticket"], type(error).__name__)
+
+
 class AssignIn(BaseModel):
     company_id: int
     note: str | None = Field(default=None, max_length=500, description="Job note for the contractor (optional)")
 
 
-def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> tuple[int, str]:
+def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> Assigned:
     with get_engine().begin() as conn:
         row = conn.execute(
-            text("SELECT c.status, c.location, r.telegram_chat_id FROM complaints c "
-                 "LEFT JOIN residents r ON r.id = c.resident_id WHERE c.id = :c FOR UPDATE OF c"),
+            text("SELECT c.status, c.location, c.complaint_type, c.urgency, c.created_at, r.telegram_chat_id, "
+                 "u.unit_no, u.block FROM complaints c LEFT JOIN residents r ON r.id = c.resident_id "
+                 "LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id) WHERE c.id = :c FOR UPDATE OF c"),
             {"c": complaint_id},
         ).first()
         if row is None:
@@ -504,16 +528,30 @@ def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> tuple[int, 
             {"c": complaint_id, "n": note or None},
         )
         _record(conn, complaint_id, user, "assigned", company)
-        return row.telegram_chat_id, company
+        emails = conn.execute(
+            text("SELECT email FROM staff_users WHERE role = 'contractor' AND company_id = :co AND email_verified "
+                 "ORDER BY id"),
+            {"co": body.company_id},
+        ).scalars().all()
+        due = sla_due(row.created_at, row.urgency).astimezone(MALAYSIA_TIME)
+        job_email = {"ticket": ticket_no(complaint_id), "job_type": row.complaint_type or "not sorted",
+                     "urgency": row.urgency or "normal", "where": where_text(row.unit_no, row.block, row.location),
+                     "due": f"{due:%d %b %Y, %I:%M %p} (Malaysia time)"}
+        return Assigned(row.telegram_chat_id, company, [e for e in emails if can_deliver(e)], job_email)
 
 
 @router.post("/{complaint_id}/assign")
-async def assign(complaint_id: int, body: AssignIn, user: CurrentUser = Depends(staff_only)) -> SentOut:
-    """Send a JMB panel company to a common-area problem. The bot tells the resident who is coming."""
-    chat_id, company = await run_in_threadpool(_assign, complaint_id, user, body)
+async def assign(complaint_id: int, body: AssignIn, background: BackgroundTasks,
+                 user: CurrentUser = Depends(staff_only)) -> AssignedOut:
+    """Send a JMB panel company to a common-area problem. The bot tells the resident who is coming, and the
+    company's contractor logins get an email, so they know about the job without watching the website."""
+    result = await run_in_threadpool(_assign, complaint_id, user, body)
     ticket = ticket_no(complaint_id)
-    message = MESSAGES["assigned"].format(ticket=ticket, company=company)
-    return SentOut(ticket=ticket, status="assigned", sent_to_resident=await _tell_resident(chat_id, message, ticket))
+    message = MESSAGES["assigned"].format(ticket=ticket, company=result.company)
+    sent = await _tell_resident(result.chat_id, message, ticket)
+    for email in result.emails:
+        background.add_task(_email_contractor, email, result.job_email)
+    return AssignedOut(ticket=ticket, status="assigned", sent_to_resident=sent, contractor_emails=len(result.emails))
 
 
 @router.get("/{complaint_id}/jobs/{job_id}/photo")

@@ -4,7 +4,7 @@
 
 | Area | Result |
 |---|---|
-| Automated tests (`pytest -q`) | **225 passed**, 0 failed (14 Dec 2026) |
+| Automated tests (`pytest -q`) | **230 passed**, 0 failed (14 Dec 2026) |
 | End-to-end stories (fake AI) | 6/6: routes A, B with contractor, C, emergency, renovation permit, audit log |
 | AI: emergencies caught | **6/6 (100%)**, 0 false emergencies |
 | AI: wrong auto-replies | **0** of 35 |
@@ -55,6 +55,7 @@ is not running; their test accounts are deleted afterwards.
 | Webhook: missing, wrong or empty secret → 403 and the bot code never runs | NFR-06 | Passing (`test_security`) |
 | Webhook answers Telegram at once, even if the bot code fails; the log never shows the bot token | NFR-06, NFR-08 | Passing (`test_security`) |
 | Staff log a phone / counter / guardhouse complaint: ticket number, same AI workflow, unit checked, no auto-reply, the bot never messages anyone, emergencies flagged; only staff can do it | FR-28 | Passing (`test_staff_logged`, 13 tests; browser check with the real AI: a phoned-in lift fault was sorted lift / high / common area) |
+| Assigning a job emails the company's verified contractor logins (ticket, type, urgency, where, due time; no resident words, no job note); a mail error never undoes the assignment; with a real mail server, reserved test addresses (@….test) are skipped; each job shows its due time and OVERDUE while still open; a ticket with no unit says "Common area", never "None" | FR-29, PDPA | Passing (`test_job_alerts`, 5 tests; browser check: the email arrived in Mailpit and the job cards showed the due time and OVERDUE) |
 | Closed complaints are deleted 12 months after closing, with timeline, jobs, photos and AI state; open ones never; counting changes nothing | NFR-09, PDPA | Passing (`test_retention`) |
 | Website API never returns Telegram ids | NFR-01, PDPA | Passing (`test_security`) |
 | Only the staff website origin may call the API with the login cookie (CORS) | NFR-01 | Passing (`test_security`) |

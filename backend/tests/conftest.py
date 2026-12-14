@@ -11,6 +11,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from app.db import get_engine
+from app.routers import complaints as complaints_router
+
+
+@pytest.fixture(autouse=True)
+def no_real_job_emails(monkeypatch):
+    """Assigning a contractor emails the company (Day 7). Tests never send real email; test_job_alerts checks it."""
+    monkeypatch.setattr(complaints_router, "send_new_job_email", lambda to, **job: None)
 
 _CLEAN = """
 DELETE FROM audit_log a

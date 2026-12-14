@@ -64,6 +64,7 @@ The diagram is drawn from [architecture.html](architecture.html) (open it in a b
 | Code checks renovation dates and workers; the AI only summarises | Rules 1.x are exact, so code is safer and cheaper than AI | The AI summary is a help for staff, never the decision |
 | Docker: photos in a named volume, `data` and `eval` mounted; the backend runs as a normal user | Photos survive a rebuild; the house rules and seed work inside Docker | Found on Day 7: before the fix, photo uploads and the seed failed in the all-Docker setup |
 | Staff-logged complaints (phone, counter, guardhouse) are not linked to any Telegram account | A caller's identity is not checked, so linking the ticket to the unit's registered resident could send their details to the wrong person | Staff call the person back; the bot sends nothing about these tickets |
+| The new-job email has the ticket, type, urgency, place and due time, but not the job note or the resident's words | Email leaves FixFlow and can be forwarded; the details stay behind the contractor login | The contractor must log in to read the job note |
 | AI cost rows kept when old complaints are deleted, but unlinked | The cost report still adds up; they hold no resident text | – |
 
 ## Future improvements

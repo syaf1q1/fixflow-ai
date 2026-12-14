@@ -49,3 +49,37 @@ def send_verification_email(to: str, link: str) -> None:
         "If you did not expect this email, you can ignore it.\n\n"
         "FixFlow AI - Residensi Contoh management office (demo project, mock data)\n",
     )
+
+
+# Reserved names (RFC 2606 / 6761) that can never receive mail. The demo logins use them (e.g. @fixflow.test).
+RESERVED_DOMAINS = (".test", ".example", ".invalid", ".localhost")
+
+
+def can_deliver(address: str) -> bool:
+    """Mailpit (no SMTP login) catches every address. A real mail server cannot deliver to a reserved test domain,
+    so sending there would only bounce back into the sender's mailbox."""
+    if not load_settings().smtp_user:
+        return True
+    return not address.lower().rstrip(".").endswith(RESERVED_DOMAINS)
+
+
+def send_new_job_email(to: str, ticket: str, job_type: str, urgency: str, where: str, due: str) -> None:
+    """Tells a JMB contractor that the office assigned their company a job (FR-24).
+
+    Only what is needed to plan the visit: no resident name, phone, Telegram id or message, and no job note
+    (email leaves FixFlow, so the details stay behind the contractor login).
+    """
+    send_email(
+        to,
+        f"FixFlow AI: new job {ticket} ({urgency})",
+        "Hello,\n\n"
+        "The JMB management office has assigned your company a new job.\n\n"
+        f"Job:      {ticket}\n"
+        f"Type:     {job_type}\n"
+        f"Urgency:  {urgency}\n"
+        f"Where:    {where}\n"
+        f"Due by:   {due}\n\n"
+        f"Log in to see the job note and update it: {load_settings().web_base_url}/jobs\n"
+        "For an emergency the office will also phone you.\n\n"
+        "FixFlow AI - Residensi Contoh management office (demo project, mock data)\n",
+    )

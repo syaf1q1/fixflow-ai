@@ -35,7 +35,7 @@ interface Ticket {
   jobs: { id: number, status: string, company: string, trade: string, contractor_note: string | null, has_photo: boolean }[]
   timeline: { at: string, event: string, detail: string | null, by: string }[]
 }
-interface Sent { ticket: string, status: string, sent_to_resident: boolean }
+interface Sent { ticket: string, status: string, sent_to_resident: boolean, contractor_emails?: number }
 interface Company { id: number, name: string, trade: string, suggested: boolean }
 
 const route = useRoute()
@@ -101,6 +101,9 @@ async function act(label: string, path: string, body: object, confirmText?: stri
       : ticket.value?.can_message
         ? 'Saved, but the Telegram message could not be sent.'
         : 'Saved. This ticket was logged by staff, so nothing is sent on Telegram: call the person back.'}`
+      + (result.contractor_emails === undefined ? ''
+        : result.contractor_emails ? ` The contractor was emailed (${result.contractor_emails} login${result.contractor_emails > 1 ? 's' : ''}).`
+          : ' No contractor email could be sent (no verified login with a real address), so phone the company.')
     staffMessage.value = ''
     closeNote.value = ''
     assignNote.value = ''

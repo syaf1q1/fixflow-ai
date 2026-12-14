@@ -16,6 +16,8 @@ interface Job {
   contractor_note: string | null
   has_photo: boolean
   reported_at: string
+  due_at: string // the office's due time, from the urgency (emergency 1 h, high 24 h, normal 3 days, low 7 days)
+  overdue: boolean
   updated_at: string
 }
 
@@ -90,7 +92,8 @@ onBeforeUnmount(() => clearInterval(timer))
 <template>
   <section>
     <h1>My jobs</h1>
-    <p class="hint">Jobs from the JMB management office. Only your company's jobs are shown.</p>
+    <p class="hint">Jobs from the JMB management office. Only your company's jobs are shown. You also get an email when
+      the office assigns a new job; for an emergency the office will phone you too.</p>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="message" class="ok">{{ message }}</p>
 
@@ -101,11 +104,13 @@ onBeforeUnmount(() => clearInterval(timer))
         <h2>{{ job.ticket }}</h2>
         <span class="chip" :class="`u-${job.urgency}`">{{ job.urgency ?? '–' }}</span>
         <span class="chip status">{{ JOB_LABELS[job.status] ?? job.status }}</span>
+        <span v-if="job.overdue" class="chip u-emergency">OVERDUE</span>
       </header>
       <dl class="facts">
         <dt>Where</dt><dd>{{ job.where }}</dd>
         <dt>Type</dt><dd>{{ job.type ?? '–' }}</dd>
         <dt>Job</dt><dd>{{ job.job_note ?? '–' }}</dd>
+        <dt>Due by</dt><dd :class="{ overdue: job.overdue }">{{ job.overdue ? 'OVERDUE – ' : '' }}{{ malaysiaTime(job.due_at) }}</dd>
         <dt>Reported</dt><dd>{{ malaysiaTime(job.reported_at) }}</dd>
       </dl>
 
