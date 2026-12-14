@@ -11,9 +11,10 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from app.audit import audit
-from app.bot.telegram_api import send_message
+from app.bot.telegram_api import FileTooLarge, download_file, send_message
 from app.config import load_settings
 from app.db import get_engine
+from app.photos import delete_photo, image_type, save_photo
 from app.ratelimit import check_message, codes_blocked, record_wrong_code
 from app.renovation import check_renovation
 from app.security.codes import code_matches
@@ -102,8 +103,28 @@ MESSAGES = {
         "Type your complaint in one message. Commands: /status (your tickets), /staff FF-000123, /renovate"
     ),
     "text_only": (
-        "Sila taip aduan anda sebagai teks. Gambar boleh dihantar tidak lama lagi.\n"
-        "Please type your complaint as text. Photos will be supported soon."
+        "Sila taip aduan anda sebagai teks, atau hantar gambar dengan keterangan.\n"
+        "Please type your complaint as text, or send a photo with a caption."
+    ),
+    "photo_added": (
+        "Gambar ditambah pada {ticket}.\n"
+        "Photo added to {ticket}."
+    ),
+    "photo_needs_text": (
+        "Sila hantar gambar bersama keterangan masalah (caption), atau taip aduan dahulu dan hantar gambar dalam masa 30 minit.\n"
+        "Please send the photo with a caption describing the problem, or type the complaint first and send the photo within 30 minutes."
+    ),
+    "photo_too_big": (
+        "Gambar terlalu besar (maksimum 5 MB).\n"
+        "The photo is too big (maximum 5 MB)."
+    ),
+    "photo_bad_type": (
+        "Hanya gambar JPEG atau PNG diterima.\n"
+        "Only JPEG or PNG photos are accepted."
+    ),
+    "send_as_photo": (
+        "Sila hantar gambar sebagai 'Photo', bukan 'File'.\n"
+        "Please send the picture as a 'Photo', not as a 'File'."
     ),
     "too_long": (
         "Mesej terlalu panjang (maksimum {limit} aksara). Sila ringkaskan.\n"
@@ -144,6 +165,7 @@ STATUS_LABELS = {
     "closed": "Ditutup / Closed",
 }
 STATUS_LIMIT = 5  # newest tickets shown by /status
+PHOTO_ATTACH_MINUTES = 30  # a photo without a caption joins the resident's complaint from the last 30 minutes
 MALAYSIA_TIME = timezone(timedelta(hours=8))  # the database stores UTC; residents read Malaysia time
 UTC_TIME = timezone.utc
 
@@ -343,11 +365,11 @@ def apply_renovation(conn: Connection, resident: dict[str, Any], message_text: s
     )
 
 
-def save_complaint(conn: Connection, resident_id: int, complaint_text: str) -> int:
+def save_complaint(conn: Connection, resident_id: int, complaint_text: str, photo_name: str | None = None) -> int:
     """FR-02: one message = one ticket. The AI workflow (Day 3) will sort it; for now it waits as "new"."""
     complaint_id = conn.execute(
-        text("INSERT INTO complaints (resident_id, text) VALUES (:r, :t) RETURNING id"),
-        {"r": resident_id, "t": complaint_text},
+        text("INSERT INTO complaints (resident_id, text, photo_path) VALUES (:r, :t, :p) RETURNING id"),
+        {"r": resident_id, "t": complaint_text, "p": photo_name},
     ).scalar_one()
     conn.execute(
         text(
@@ -358,6 +380,36 @@ def save_complaint(conn: Connection, resident_id: int, complaint_text: str) -> i
     )
     audit(conn, "resident", resident_id, "create_complaint", f"complaint:{complaint_id}")
     return complaint_id
+
+
+def attach_photo(conn: Connection, resident: dict[str, Any], photo_name: str, caption: str) -> tuple[str, bool]:
+    """FR-03. Returns (reply, photo_used). With a caption: a new complaint. Without: added to the latest one."""
+    if caption:
+        limit = load_settings().max_complaint_chars
+        if len(caption) > limit:
+            return MESSAGES["too_long"].format(limit=limit), False
+        complaint_id = save_complaint(conn, resident["id"], caption, photo_name)
+        return MESSAGES["received"].format(ticket=ticket_no(complaint_id)), True
+
+    complaint_id = conn.execute(
+        text(
+            "SELECT id FROM complaints WHERE resident_id = :r AND photo_path IS NULL "
+            "AND created_at > now() - make_interval(mins => :m) ORDER BY created_at DESC LIMIT 1 FOR UPDATE"
+        ),
+        {"r": resident["id"], "m": PHOTO_ATTACH_MINUTES},
+    ).scalar()
+    if complaint_id is None:
+        return MESSAGES["photo_needs_text"], False
+    conn.execute(text("UPDATE complaints SET photo_path = :p WHERE id = :c"), {"p": photo_name, "c": complaint_id})
+    conn.execute(
+        text(
+            "INSERT INTO complaint_events (complaint_id, actor_type, actor_id, event) "
+            "VALUES (:c, 'resident', :r, 'photo_added')"
+        ),
+        {"c": complaint_id, "r": resident["id"]},
+    )
+    audit(conn, "resident", resident["id"], "add_photo", f"complaint:{complaint_id}")
+    return MESSAGES["photo_added"].format(ticket=ticket_no(complaint_id)), True
 
 
 def status_text(conn: Connection, resident: dict[str, Any]) -> str:
@@ -412,7 +464,7 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
     if message_text.startswith("/"):
         return MESSAGES["help"]
     if not message_text:
-        return MESSAGES["text_only"]  # photo, sticker or voice note; photos come in Day 2, step 5
+        return MESSAGES["text_only"]  # sticker, voice note, location...
 
     limit = load_settings().max_complaint_chars
     if len(message_text) > limit:
@@ -421,6 +473,36 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
     complaint_id = save_complaint(conn, resident["id"], message_text)
     # TODO (Day 3): start the AI workflow here; it picks the route and the reply.
     return MESSAGES["received"].format(ticket=ticket_no(complaint_id))
+
+
+async def handle_photo(message: dict[str, Any], telegram_user_id: int) -> str:
+    """Checks, downloads and saves a photo, then attaches it. Returns the reply."""
+    with get_engine().begin() as conn:
+        resident = find_resident(conn, telegram_user_id)
+    if resident is None:
+        return MESSAGES["not_registered"]
+
+    max_bytes = load_settings().max_photo_bytes
+    largest = max(message["photo"], key=lambda size: size.get("file_size", 0))  # Telegram sends several sizes
+    if largest.get("file_size", 0) > max_bytes:
+        return MESSAGES["photo_too_big"]
+    try:
+        data = await download_file(largest["file_id"], max_bytes)
+    except FileTooLarge:
+        return MESSAGES["photo_too_big"]
+    if image_type(data) is None:
+        return MESSAGES["photo_bad_type"]
+
+    photo_name = save_photo(data)
+    try:
+        with get_engine().begin() as conn:
+            reply, used = attach_photo(conn, resident, photo_name, (message.get("caption") or "").strip())
+    except Exception:
+        delete_photo(photo_name)  # the database did not save it, so do not keep the file
+        raise
+    if not used:
+        delete_photo(photo_name)
+    return reply
 
 
 async def handle_update(update: dict[str, Any]) -> None:
@@ -437,6 +519,13 @@ async def handle_update(update: dict[str, Any]) -> None:
         return
     if decision == "warn":
         await send_message(chat_id, MESSAGES["too_many"])
+        return
+
+    if message.get("photo"):
+        await send_message(chat_id, await handle_photo(message, telegram_user_id))
+        return
+    if message.get("document"):
+        await send_message(chat_id, MESSAGES["send_as_photo"])  # files are not accepted, only photos
         return
 
     message_text = (message.get("text") or "").strip()

@@ -40,4 +40,24 @@ async def delete_webhook() -> None:
         response.raise_for_status()
 
 
-# TODO (Day 2, step 5): get_file(file_id) to download a resident's photo (check size and type before saving).
+class FileTooLarge(Exception):
+    """The file is bigger than we accept."""
+
+
+async def download_file(file_id: str, max_bytes: int) -> bytes:
+    """Downloads a file a resident sent. Stops as soon as it is bigger than max_bytes."""
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+        response = await client.post(_url("getFile"), json={"file_id": file_id})
+        response.raise_for_status()
+        info = response.json()["result"]
+        if info.get("file_size", 0) > max_bytes:
+            raise FileTooLarge
+        file_url = f"https://api.telegram.org/file/bot{load_settings().telegram_bot_token}/{info['file_path']}"
+        data = bytearray()
+        async with client.stream("GET", file_url) as download:
+            download.raise_for_status()
+            async for chunk in download.aiter_bytes():
+                data += chunk
+                if len(data) > max_bytes:
+                    raise FileTooLarge
+        return bytes(data)
