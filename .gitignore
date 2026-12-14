@@ -2,6 +2,9 @@
 .env
 *.env
 !.env.example
+API_OPENAI*.txt
+*.key
+*.pem
 
 # Python
 __pycache__/

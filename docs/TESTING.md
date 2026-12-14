@@ -1,5 +1,20 @@
 # Testing – FixFlow AI
 
+## Results at a glance (for the slides)
+
+| Area | Result |
+|---|---|
+| Automated tests (`pytest -q`) | **208 passed**, 0 failed (14 Dec 2026) |
+| End-to-end stories (fake AI) | 6/6: routes A, B with contractor, C, emergency, renovation permit, audit log |
+| AI: emergencies caught | **6/6 (100%)**, 0 false emergencies |
+| AI: wrong auto-replies | **0** of 35 |
+| AI: final route correct | **35/35** (gpt-6-luna) vs 33/35 (gpt-4.1-mini) |
+| AI: trick messages with an effect | **0** |
+| AI cost per complaint | **US$0.00028** (about RM 0.001), 5.4 s average |
+| Security | SQL injection, XSS, webhook secret, roles, other residents' tickets, floods, secrets in Git: all passing |
+| Load test (Locust) | _Day 6_ |
+| Manual check with a real phone (section 4) | _fill in_ |
+
 ## 1. Unit and security tests (pytest)
 
 Run: `cd backend && pytest -q`. The API tests (`test_auth_api.py`) use the Docker database and are skipped when it
@@ -7,10 +22,10 @@ is not running; their test accounts are deleted afterwards.
 
 | Test | Requirement | Status |
 |---|---|---|
-| Emergency rules catch fire, flood, gas, electric shock, lift (Malay + English) | FR-11 | Written (skeleton) |
-| Emergency rules never lower urgency | FR-11 | Written (skeleton) |
-| Personal data masked before AI | FR-15 | Written (skeleton) |
-| Telegram webhook rejects a wrong secret token | NFR-06 | Written (skeleton) |
+| Emergency rules catch fire, flood, gas, electric shock, lift (Malay + English) | FR-11 | Passing |
+| Emergency rules never lower urgency | FR-11 | Passing |
+| Personal data masked before AI | FR-15 | Passing |
+| Telegram webhook rejects a wrong secret token | NFR-06 | Passing |
 | Passwords are hashed with bcrypt; password rules (12–64 characters, max 72 bytes) | NFR-02 | Passing |
 | 5 wrong passwords lock the account for 15 minutes, even for the right password | NFR-02 | Passing (unit + API) |
 | Unknown email and wrong password get the same answer | NFR-02 | Passing (API) |
@@ -30,11 +45,18 @@ is not running; their test accounts are deleted afterwards.
 | AI renovation summary: made-up rule numbers dropped; `<complaint>` tag cannot be closed | FR-26, NFR-05 | Passing (fake AI) |
 | Audit log: admin only; residents shown by unit, never Telegram id | FR-25 | Passing (API) |
 | End-to-end stories (`test_end_to_end.py`): routes A, B (with contractor), C, emergency, renovation permit, audit | All | Passing (fake AI + fake Telegram) |
-| Resident cannot read another resident's complaint | NFR-01 | _TODO Day 5_ |
-| SQL injection text is stored as plain text | NFR-04 | _TODO Day 5_ |
-| Text over 2,000 characters is rejected | NFR-03 | _TODO Day 5_ |
-| Used or wrong registration code is rejected | FR-01 | _TODO Day 5_ |
-| Request limit blocks message floods | NFR-08 | _TODO Day 5_ |
+| Resident sees only own tickets in `/status`; `/staff` cannot move another resident's ticket | NFR-01 | Passing (`test_complaints_bot`, `test_staff_renovate_bot`) |
+| SQL injection, XSS and template text are saved and shown exactly as typed; tables intact, nobody becomes admin | NFR-04 | Passing (`test_security`) |
+| Search box treats `'`, `%` and SQL as plain text: no "match everything" | NFR-04 | Passing (`test_security`) |
+| Every SQL statement in the code uses parameters (code scan) | NFR-04 | Passing (`test_security`) |
+| Text over 2,000 characters is refused and not saved; oversized API input gets 422 | NFR-03 | Passing (`test_complaints_bot`, `test_security`) |
+| Wrong unit or code refused; a code works once only; 5 wrong codes block for 1 hour | FR-01 | Passing (`test_registration`, `test_ratelimit`) |
+| Message flood: one warning, then ignored, nothing saved; Redis down does not stop the bot | NFR-08 | Passing (`test_ratelimit`) |
+| Webhook: missing, wrong or empty secret → 403 and the bot code never runs | NFR-06 | Passing (`test_security`) |
+| Website API never returns Telegram ids | NFR-01, PDPA | Passing (`test_security`) |
+| Only the staff website origin may call the API with the login cookie (CORS) | NFR-01 | Passing (`test_security`) |
+| No `v-html` anywhere in the website (stored XSS) | NFR-05 | Passing (`test_security`) |
+| `.env`, registration codes and key files are ignored by Git; no keys or bot tokens in tracked files | NFR-07 | Passing (`test_security`); whole Git history scanned 14 Dec: 0 found |
 
 ## 2. AI evaluation
 
