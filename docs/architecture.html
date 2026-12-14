@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>FixFlow AI – System Architecture</title>
+<style>
+body{margin:0;background:#12151b;font-family:"Segoe UI",Arial,sans-serif;color:#e6e9ef}
+.wrap{width:1760px;margin:20px;border:2px solid #2b303a;border-radius:28px;background:#161a21;padding:34px 0 30px}
+h1{text-align:center;font-size:42px;margin:0 0 14px}
+.label{text-align:center;color:#c9ced8;font-weight:600;font-size:24px;margin:6px 0 16px}
+.row{display:flex;justify-content:center;gap:58px}
+.box{border:2px solid #3a404c;border-radius:16px;background:#1c2029;text-align:center;padding:18px 14px}
+.box b{display:block;font-size:31px;margin-bottom:6px}
+.box span{font-size:24px;color:#b7bdc8;line-height:1.35}
+.w3{width:476px}.wide{width:1012px}.mid{width:990px}
+.blue{border-color:#3b82f6;background:#111a2b}.cyan{border-color:#22a9d6;background:#0f2030}
+.teal{border-color:#14b8a6;background:#0f1f1e}.purple{border-color:#8b5cf6;background:#1d1830}
+.amber{border-color:#f59e0b;background:#2a2112}
+.arrow{text-align:center;color:#7b8291;font-size:34px;line-height:46px}
+.flow{width:1390px;margin:0 auto;border:3px solid #14b8a6;border-radius:24px;background:#0f1d1c;padding:22px 60px 26px}
+.flow h2{text-align:center;color:#2dd4bf;font-size:36px;margin:4px 0 18px}
+.step{border-radius:10px;background:#143530;text-align:center;font-size:27px;padding:17px;margin:12px 0;color:#d5f5ee}
+.step.code{background:#2d2410;border:2px solid #b7791f;color:#fbe3b4}
+.note{text-align:center;color:#9aa1ad;font-size:21px;margin-top:22px}
+</style></head><body><div class="wrap">
+<h1>FixFlow AI – System Architecture</h1>
+<div class="label">Users</div>
+<div class="row">
+ <div class="box w3"><b>Resident / Owner</b><span>Complaint · Photo · /status · /renovate</span></div>
+ <div class="box w3"><b>JMB staff / admin</b><span>Monitor · Approve · Assign · Audit log</span></div>
+ <div class="box w3"><b>JMB contractor</b><span>Own company's jobs only</span></div>
+</div>
+<div class="row" style="gap:0"><div class="arrow" style="width:534px">▼</div><div class="arrow" style="width:534px">▼</div><div class="arrow" style="width:534px">▼</div></div>
+<div class="row">
+ <div class="box w3 cyan"><b>Telegram Bot</b><span>Polling on the laptop · webhook online</span></div>
+ <div class="box wide blue"><b>Nuxt 4 Staff Website</b><span>Monitoring screen · Approvals · Contractor jobs · Permits · Audit log</span></div>
+</div>
+<div class="arrow">▼</div>
+<div class="row"><div class="box mid blue"><b>FastAPI Backend</b><span>Telegram secret check · Login cookie + roles · Input checks · Rate limit · Audit log</span></div></div>
+<div class="arrow">▼</div>
+<div class="flow"><h2>LangGraph AI Workflow</h2>
+ <div class="step code">0. Mask names, phones, emails, IC numbers (code)</div>
+ <div class="step">1. Sort: type, urgency, common area or own unit, request type (AI)</div>
+ <div class="step code">2. Emergency check: fire, flood, gas, shock, stuck in lift (fixed rules in code, not AI)</div>
+ <div class="step">3. House rules: top 5 from pgvector, AI picks one or none, code checks it (RAG)</div>
+ <div class="step code">4. Pick the route: direct reply / JMB staff / needs approval (code decides)</div>
+ <div class="step">5. Write reply + job note for contractor (AI) · route C pauses for staff</div>
+</div>
+<div class="arrow">▼</div>
+<div class="row">
+ <div class="box w3 blue"><b>PostgreSQL + pgvector</b><span>Tickets · Jobs · Rules · Approvals · Audit</span></div>
+ <div class="box w3 blue"><b>Redis</b><span>Message limit · Code-guess block</span></div>
+ <div class="box w3 purple"><b>OpenAI API</b><span>Structured JSON · Embeddings · Cost logged</span></div>
+</div>
+<div class="arrow">▼</div>
+<div class="row">
+ <div class="box w3 teal"><b>A. Direct reply</b><span>Bot answers at once and<br>quotes the house rule</span></div>
+ <div class="box w3 blue"><b>B. JMB staff ticket</b><span>Monitoring screen · Due times<br>JMB contractor (common area)</span></div>
+ <div class="box w3 amber"><b>C. Needs approval</b><span>Staff approve before sending<br>Renovation permits · Claims</span></div>
+</div>
+<div class="arrow">▼</div>
+<div class="row"><div class="box mid"><b>Reply via Telegram Bot</b><span>Ticket number · Answer · Status updates</span></div></div>
+<div class="note">Amber steps are code, not AI. Closed complaints are deleted after 12 months (PDPA).</div>
+</div></body></html>

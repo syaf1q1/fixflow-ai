@@ -2,21 +2,24 @@
 
 ![System architecture](architecture.png)
 
+The diagram is drawn from [architecture.html](architecture.html) (open it in a browser to change it and take a new screenshot).
+
 ## Components
 
 | Component | Technology | Job |
 |---|---|---|
-| Telegram bot | Telegram Bot API (webhook) | Residents register, make complaints, check status, receive replies |
+| Telegram bot | Telegram Bot API (polling on a laptop, webhook online) | Residents register, make complaints, check status, receive replies |
 | Staff website | Nuxt 4 | Ticket monitoring screen, approvals, JMB contractor jobs, renovation permits |
 | Backend | Python, FastAPI | API, webhook, permission checks, input checks, audit log |
-| AI workflow | LangGraph, LangChain, OpenAI API | Sort, emergency rules, house-rules search, route (code), draft reply, wait for approval |
-| Database | PostgreSQL + pgvector | Users, complaints, jobs, audit log, house-rule chunks with embeddings |
-| Cache | Redis | Request limits per resident |
+| AI workflow | LangGraph, OpenAI Python SDK | Mask, sort, emergency rules, house-rules search, route (code), draft reply, wait for approval |
+| Database | PostgreSQL + pgvector | Users, complaints, jobs, renovations, audit log, AI calls, house-rule embeddings, paused workflows |
+| Cache | Redis | Message limit per resident, block after wrong registration codes |
 
 ## Complaint flow
 
-1. Resident sends a complaint to the bot → Telegram calls `POST /telegram/webhook`.
-2. Backend checks the secret token, finds the resident by Telegram ID, validates the text, saves the complaint.
+1. Resident sends a complaint to the bot → online, Telegram calls `POST /telegram/webhook` (on a laptop,
+   `python -m app.bot.polling` fetches the messages instead).
+2. Backend checks the secret token, answers Telegram at once (the AI runs afterwards), finds the resident by Telegram ID, validates the text, saves the complaint.
 3. LangGraph workflow: mask personal data → AI sorts type, urgency, location and request type → emergency rules →
    (house-rules search) → **code picks the route** → draft reply and job note.
 4. One of three routes (details in [WORKFLOWS.md](WORKFLOWS.md)):
@@ -46,8 +49,27 @@
 | Same "wrong email or password" message and timing for unknown emails | An attacker cannot find out which emails have accounts | A user who mistypes their email gets a less specific message |
 | Registration codes stored as a keyed hash (HMAC), not bcrypt | 200 codes hash in milliseconds; without the server key the hashes are useless | Changing `JWT_SECRET` makes the unused codes invalid (run the seed again) |
 
-_TODO (Day 7): add any new decisions made during the build week._
+### Decisions made during the build week
+
+| Decision | Why | Trade-off |
+|---|---|---|
+| OpenAI Python SDK directly, not LangChain chat models | One small function (`call_structured`) logs every call's tokens, time and cost, and checks the JSON against a schema | LangChain is installed with LangGraph but not used for model calls |
+| House rules: top 5 from pgvector, then the AI picks one or none, checked by code | The closest rule alone was right 13/18 times; with the AI picking from 5 it was 17/18 | One extra AI call for rule questions |
+| Own-unit faults may only be auto-answered with Rule 7.1 (code) | The AI test set found a wrong auto-reply (a vague message answered with the ceiling-leak rule) | Some own-unit questions go to staff |
+| Paused approval workflows saved in PostgreSQL (LangGraph checkpointer) | An approval survives a backend restart | More tables in the database |
+| The webhook answers Telegram at once; the AI runs afterwards | The load test showed the webhook waiting 5 s; Telegram resends slow updates, which would save a complaint twice | If the backend stops in the middle, that one AI answer is lost; the ticket is already saved, so staff still see it |
+| Polling on the laptop, webhook online | Telegram cannot reach `localhost`; no tunnel needed for development | Two ways in, tested separately (webhook with a fake Telegram) |
+| Photos sent as the raw request body; type read from the first bytes; random file names | No extra upload library; a file named `.jpg` cannot hide a script | Only JPEG and PNG |
+| If Redis is down, the bot keeps working without limits | Residents can still report an emergency | No flood protection until Redis is back |
+| Code checks renovation dates and workers; the AI only summarises | Rules 1.x are exact, so code is safer and cheaper than AI | The AI summary is a help for staff, never the decision |
+| Docker: photos in a named volume, `data` and `eval` mounted; the backend runs as a normal user | Photos survive a rebuild; the house rules and seed work inside Docker | Found on Day 7: before the fix, photo uploads and the seed failed in the all-Docker setup |
+| AI cost rows kept when old complaints are deleted, but unlinked | The cost report still adds up; they hold no resident text | – |
 
 ## Future improvements
 
-_TODO (Day 7): for example AI photo analysis, several condos, WhatsApp channel, contractor mobile view._
+- Contractor quotes above RM 1,000 need approval before work starts (FR-24a, designed but not built).
+- Reminders to staff when a ticket becomes overdue (Telegram or email).
+- Let the AI look at photos, for example to tell a ceiling stain from a burst pipe.
+- Run the AI on a separate worker queue, so a burst of messages cannot slow the website.
+- Several condos with separate data; a WhatsApp channel; a Malay-language staff website.
+- Contractor view tuned for phones (the website works on a phone but is built for a desk).

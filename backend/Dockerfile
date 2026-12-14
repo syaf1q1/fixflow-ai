@@ -8,8 +8,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-# Run as a normal user, not root.
-RUN useradd --create-home appuser
+# Run as a normal user, not root. The app looks for these folders next to /app (as on the laptop):
+# /uploads (residents' photos), /data (house rules, contractor panel) and /eval (AI test set).
+# docker-compose.yml mounts them; /uploads and /data (the seed writes the codes file) must be writable.
+RUN useradd --create-home appuser && mkdir -p /uploads /data /eval && chown appuser /uploads /data
 USER appuser
 
 EXPOSE 8000

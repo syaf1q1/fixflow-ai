@@ -40,6 +40,10 @@ services:
         condition: service_started
       mailpit:
         condition: service_started
+    volumes:
+      - uploads:/uploads          # residents' and contractors' photos survive a rebuild
+      - ./data:/data              # house rules and contractor panel (the seed writes the codes file here)
+      - ./eval:/eval:ro           # AI test set, for python -m app.ai.evaluate
     ports:
       - "8000:8000"
 
@@ -54,3 +58,4 @@ services:
 
 volumes:
   db_data:
+  uploads:

@@ -227,4 +227,4 @@ For: work inside a unit (repairs, renovation, kitchen, tiles, air-conditioning).
 | Permission requests → approval | `app/ai/routing.py` | `tests/test_routing.py` |
 | Due time and overdue, queue order | `app/sla.py` | `tests/test_sla.py` |
 | Renovation date rules | `app/renovation.py` | `tests/test_renovation.py` |
-| AI route accuracy on the test set | `eval/test_complaints.jsonl` (`route`, `location`) | Day 5 evaluation |
+| AI route accuracy on the test set | `eval/test_complaints.jsonl` (`route`, `location`) | `python -m app.ai.evaluate`: 35/35 routes (docs/TESTING.md) |
