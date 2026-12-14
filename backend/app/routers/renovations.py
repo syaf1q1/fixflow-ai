@@ -84,8 +84,9 @@ def list_applications(
     status: Status | None = None,
     q: str | None = Query(default=None, max_length=50, description="RN-000008, PMT-000008 or a unit like A-12-03"),
     conn: Connection = Depends(get_db),
+    user: CurrentUser = Depends(staff_only),
 ) -> list[dict[str, Any]]:
-    """Applications waiting for approval first, then by start date."""
+    """Applications waiting for approval first, then by start date. The owner's details are viewed: audited."""
     where, params = ["true"], {}
     if status:
         where.append("a.status = :status")
@@ -99,6 +100,7 @@ def list_applications(
             where.append("upper(u.unit_no) = upper(:unit)")
             params["unit"] = q.strip()
     rows = conn.execute(text(_LIST_SQL.format(where=" AND ".join(where))), params).mappings().all()
+    audit(conn, user.role, user.id, "view_renovations")
     return [_row(r) for r in rows]
 
 

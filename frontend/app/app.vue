@@ -14,6 +14,7 @@ const isStaff = computed(() => user.value?.role === 'staff' || user.value?.role 
         </template>
         <NuxtLink v-if="user.role === 'contractor'" to="/jobs">My jobs</NuxtLink>
         <NuxtLink v-if="user.role === 'admin'" to="/users">Accounts</NuxtLink>
+        <NuxtLink v-if="user.role === 'admin'" to="/audit">Audit log</NuxtLink>
       </nav>
       <span class="who">{{ user.email }} ({{ user.role }})</span>
       <button type="button" @click="logout">Log out</button>

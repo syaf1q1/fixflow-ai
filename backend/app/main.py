@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import load_settings
-from app.routers import auth, complaints, jobs, renovations, telegram, users
+from app.routers import audit_log, auth, complaints, jobs, renovations, telegram, users
 
 app = FastAPI(title="FixFlow AI", version="0.1.0")
 
@@ -23,6 +23,7 @@ app.include_router(users.router)
 app.include_router(complaints.router)
 app.include_router(jobs.router)
 app.include_router(renovations.router)
+app.include_router(audit_log.router)
 
 
 @app.get("/health")
