@@ -12,6 +12,7 @@ SupportDesk LangGraph project). Staff approval on the website resumes the graph.
 
 from typing import TypedDict
 
+from app.ai.house_rules import pick_rule
 from app.ai.llm import call_structured, load_prompt, remove_tags
 from app.ai.masking import mask_personal_data
 from app.ai.routing import decide_route
@@ -74,9 +75,9 @@ def needs_house_rules(state: ComplaintState) -> bool:
 
 
 def house_rules_node(state: ComplaintState) -> ComplaintState:
-    # TODO (Day 3): search house_rule_chunks (pgvector) and quote the best rule.
-    #   If nothing is close enough -> rule_quoted = None (routing then blocks auto_reply).
-    raise NotImplementedError
+    """RAG: quote the house rule that answers the complaint, or None when there is none (then no auto-reply)."""
+    match = pick_rule(state["masked_text"], state.get("complaint_id"))
+    return {"rule_quoted": f"{match.rule_ref}: {match.text}" if match else None}
 
 
 def route_node(state: ComplaintState) -> ComplaintState:

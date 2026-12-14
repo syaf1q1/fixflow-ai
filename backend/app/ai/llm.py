@@ -50,9 +50,12 @@ def _cost(input_tokens: int | None, output_tokens: int | None) -> float | None:
     return (input_tokens * settings.openai_input_usd_per_1m + output_tokens * settings.openai_output_usd_per_1m) / 1e6
 
 
-def _log(step: str, complaint_id: int | None, started: float, usage, ok: bool) -> None:  # noqa: ANN001
+def _log(step: str, complaint_id: int | None, started: float, usage, ok: bool,  # noqa: ANN001
+         model: str | None = None) -> None:
+    """One row in ai_runs. `model` is given for embeddings; chat prices are then not used for the cost."""
     input_tokens = getattr(usage, "prompt_tokens", None)
     output_tokens = getattr(usage, "completion_tokens", None)
+    cost = None if model else _cost(input_tokens, output_tokens)
     try:
         with get_engine().begin() as conn:
             conn.execute(
@@ -61,9 +64,9 @@ def _log(step: str, complaint_id: int | None, started: float, usage, ok: bool) -
                     "cost_usd, ok) VALUES (:c, :s, :m, :i, :o, :d, :cost, :ok)"
                 ),
                 {
-                    "c": complaint_id, "s": step, "m": load_settings().openai_model,
+                    "c": complaint_id, "s": step, "m": model or load_settings().openai_model,
                     "i": input_tokens, "o": output_tokens, "d": int((time.perf_counter() - started) * 1000),
-                    "cost": _cost(input_tokens, output_tokens), "ok": ok,
+                    "cost": cost, "ok": ok,
                 },
             )
     except Exception as error:  # noqa: BLE001 - logging must never stop the complaint

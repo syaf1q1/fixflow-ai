@@ -22,6 +22,13 @@ class Classification(BaseModel):
     reason: str = Field(max_length=300, description="One short sentence explaining the choice")
 
 
+class RulePick(BaseModel):
+    """Which of the house rules found by the search really answers the message (Day 3 step 2)."""
+
+    rule_ref: str | None = Field(description="Exactly one of the given rule numbers, e.g. 'Rule 4.1', or null")
+    reason: str = Field(max_length=300)
+
+
 class Draft(BaseModel):
     reply_to_resident: str = Field(max_length=1000)
     job_note_for_contractor: str = Field(max_length=500)

@@ -48,6 +48,8 @@ class Settings:
     # Price per 1 million tokens, from the OpenAI pricing page. Empty = cost not recorded.
     openai_input_usd_per_1m: float | None = None
     openai_output_usd_per_1m: float | None = None
+    # House rules search (Day 3 step 2). 1536 numbers per text, to match house_rule_chunks.embedding.
+    openai_embedding_model: str = "text-embedding-3-small"
 
 
 def load_settings() -> Settings:
@@ -70,4 +72,5 @@ def load_settings() -> Settings:
         ai_timeout_seconds=float(os.getenv("AI_TIMEOUT_SECONDS", "20")),
         openai_input_usd_per_1m=_optional_float("OPENAI_INPUT_USD_PER_1M"),
         openai_output_usd_per_1m=_optional_float("OPENAI_OUTPUT_USD_PER_1M"),
+        openai_embedding_model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
     )
