@@ -7,9 +7,12 @@ interface Ticket {
   id: number
   ticket: string
   text: string
-  unit: string
-  block: string
+  unit: string | null
+  block: string | null
   has_photo: boolean
+  source: string
+  logged_by: string | null
+  can_message: boolean // false: logged by staff, no Telegram chat (call the person back)
   created_at: string
   due_at: string | null
   overdue: boolean
@@ -93,7 +96,11 @@ async function act(label: string, path: string, body: object, confirmText?: stri
   message.value = ''
   try {
     const result = await api<Sent>(`/complaints/${id}/${path}`, { method: 'POST', body })
-    message.value = `${label}. ${result.sent_to_resident ? 'The resident was told on Telegram.' : 'Saved, but the Telegram message could not be sent.'}`
+    message.value = `${label}. ${result.sent_to_resident
+      ? 'The resident was told on Telegram.'
+      : ticket.value?.can_message
+        ? 'Saved, but the Telegram message could not be sent.'
+        : 'Saved. This ticket was logged by staff, so nothing is sent on Telegram: call the person back.'}`
     staffMessage.value = ''
     closeNote.value = ''
     assignNote.value = ''
@@ -112,7 +119,7 @@ const reject = () => act('Rejected', 'decision', { approve: false, reply: reply.
 const sendMessage = () => act('Message sent', 'message', { text: staffMessage.value })
 const assign = () => act('Contractor assigned', 'assign', { company_id: assignTo.value, note: assignNote.value || null })
 const close = () => act('Ticket closed', 'close', { note: closeNote.value || null },
-  'Close this ticket? The resident will be told.')
+  ticket.value?.can_message ? 'Close this ticket? The resident will be told.' : 'Close this ticket?')
 
 onMounted(load)
 onBeforeUnmount(() => {
@@ -141,7 +148,8 @@ onBeforeUnmount(() => {
           <p class="complaint-text">{{ ticket.text }}</p>
           <img v-if="photoUrl" :src="photoUrl" alt="Photo sent by the resident" class="photo">
           <dl class="facts">
-            <dt>Unit</dt><dd>{{ ticket.unit }} (Block {{ ticket.block }})</dd>
+            <dt>Unit</dt><dd>{{ ticket.unit ? `${ticket.unit} (Block ${ticket.block})` : 'Common area / not given' }}</dd>
+            <dt>Came by</dt><dd>{{ SOURCE_LABELS[ticket.source] ?? ticket.source }}<template v-if="ticket.logged_by"> – {{ ticket.logged_by }}</template></dd>
             <dt>Received</dt><dd>{{ malaysiaTime(ticket.created_at) }}</dd>
             <dt>Due</dt><dd :class="{ overdue: ticket.overdue }">{{ ticket.overdue ? 'OVERDUE – ' : '' }}{{ malaysiaTime(ticket.due_at) }}</dd>
             <dt v-if="ticket.closed_at">Closed</dt><dd v-if="ticket.closed_at">{{ malaysiaTime(ticket.closed_at) }}</dd>
@@ -173,7 +181,8 @@ onBeforeUnmount(() => {
 
       <div v-if="waiting" class="card action">
         <h2>Decision needed</h2>
-        <p class="hint">The AI wrote this draft. Edit it, then approve or reject. Only this text is sent to the resident.</p>
+        <p v-if="ticket.can_message" class="hint">The AI wrote this draft. Edit it, then approve or reject. Only this text is sent to the resident.</p>
+        <p v-else class="hint">The AI wrote this draft. This ticket was logged by staff, so nothing is sent on Telegram: read the final text to the person when you call back.</p>
         <textarea v-model="reply" rows="5" maxlength="1000" aria-label="Reply to the resident" />
         <div class="buttons">
           <button type="button" :disabled="busy || !reply.trim()" @click="approve">Approve and send</button>
@@ -194,7 +203,7 @@ onBeforeUnmount(() => {
 
       <div v-else-if="ticket.draft_reply && !finished" class="card">
         <h2>AI draft (not sent)</h2>
-        <p class="hint">Suggested wording only. Use it in "Message the resident" if it helps.</p>
+        <p class="hint">Suggested wording only. {{ ticket.can_message ? 'Use it in "Message the resident" if it helps.' : 'Use it when you call the person back.' }}</p>
         <p class="sent">{{ ticket.draft_reply }}</p>
       </div>
 
@@ -214,14 +223,21 @@ onBeforeUnmount(() => {
       </p>
 
       <div v-if="!finished && !waiting" class="grid">
-        <form class="card action" @submit.prevent="sendMessage">
+        <form v-if="ticket.can_message" class="card action" @submit.prevent="sendMessage">
           <h2>Message the resident</h2>
           <textarea v-model="staffMessage" rows="4" maxlength="1000" aria-label="Message to the resident" />
           <button type="submit" :disabled="busy || !staffMessage.trim()">Send on Telegram</button>
         </form>
+        <div v-else class="card">
+          <h2>No Telegram chat</h2>
+          <p class="hint">
+            {{ SOURCE_LABELS[ticket.source] ?? ticket.source }}. It is not linked to a Telegram account, so the bot cannot
+            message anyone about it. Call the person back (their number stays in the office's own records, not in FixFlow).
+          </p>
+        </div>
         <form class="card action" @submit.prevent="close">
           <h2>Close the ticket</h2>
-          <p class="hint">After the work is checked. The resident is told; the note is optional.</p>
+          <p class="hint">After the work is checked. {{ ticket.can_message ? 'The resident is told; the note is optional.' : 'Nothing is sent on Telegram for this ticket.' }}</p>
           <textarea v-model="closeNote" rows="2" maxlength="1000" aria-label="Note for the resident" />
           <button type="submit" :disabled="busy">Close ticket</button>
         </form>

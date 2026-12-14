@@ -24,6 +24,35 @@ const loading = ref(false)
 const updatedAt = ref<number | null>(null)
 const now = ref(Date.now())
 
+// "Log a complaint": for complaints that come by phone, at the counter or from the guardhouse
+// (no signal in a lift, no internet, the bot is down). Same AI and code rules; no Telegram messages.
+interface Logged { id: number, ticket: string, emergency: boolean }
+const showLog = ref(false)
+const logForm = reactive({ source: 'phone', unit: '', text: '' })
+const logError = ref('')
+const logging = ref(false)
+
+async function logComplaint() {
+  logging.value = true
+  logError.value = ''
+  try {
+    const result = await api<Logged>('/complaints', {
+      method: 'POST',
+      body: { source: logForm.source, unit: logForm.unit.trim() || null, text: logForm.text },
+    })
+    if (result.emergency) {
+      window.alert(`${result.ticket} looks like an EMERGENCY.\nCall the guardhouse and the lift or emergency services now. `
+        + 'FixFlow only records it.')
+    }
+    Object.assign(logForm, { source: 'phone', unit: '', text: '' })
+    await navigateTo(`/complaints/${result.id}`)
+  } catch (e) {
+    logError.value = errorMessage(e, 'Could not save it. Check the unit number (like A-12-03) and try again.')
+  } finally {
+    logging.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   try {
@@ -66,7 +95,32 @@ onBeforeUnmount(() => clearInterval(timer))
 
 <template>
   <section>
-    <h1>Tickets</h1>
+    <div class="page-head">
+      <h1>Tickets</h1>
+      <button type="button" :class="{ secondary: showLog }" @click="showLog = !showLog">
+        {{ showLog ? 'Cancel' : '+ Log a complaint' }}
+      </button>
+    </div>
+
+    <form v-if="showLog" class="card action log-form" @submit.prevent="logComplaint">
+      <h2>Log a complaint (phone, counter or guardhouse)</h2>
+      <p class="hint">
+        For people who cannot use the Telegram bot (no signal, no internet, the bot is down). It gets a ticket number and
+        is sorted like any complaint. The bot does not message anyone about it: call the person back.
+        <strong>Someone in danger or trapped in a lift: call the guardhouse and the lift rescue first.</strong>
+      </p>
+      <div class="filters">
+        <select v-model="logForm.source" aria-label="How it came in">
+          <option value="phone">Phone call</option>
+          <option value="walk_in">At the counter</option>
+          <option value="guardhouse">From the guardhouse</option>
+        </select>
+        <input v-model="logForm.unit" maxlength="10" placeholder="Unit, e.g. A-12-03 (empty = common area)" aria-label="Unit">
+      </div>
+      <textarea v-model="logForm.text" rows="3" maxlength="2000" required placeholder="What the person reported, in their words. No names or phone numbers." aria-label="Complaint" />
+      <p v-if="logError" class="error">{{ logError }}</p>
+      <button type="submit" :disabled="logging || !logForm.text.trim()">{{ logging ? 'Saving…' : 'Save ticket' }}</button>
+    </form>
 
     <div v-if="summary" class="tiles">
       <button type="button" class="tile" @click="showTab('active')">
@@ -141,7 +195,10 @@ onBeforeUnmount(() => clearInterval(timer))
             <td :class="{ overdue: row.overdue }">{{ dueText(row.due_at, row.overdue, now) }}</td>
             <td><span class="chip" :class="`u-${row.urgency}`">{{ row.urgency ?? '–' }}</span></td>
             <td>{{ row.type ?? '–' }}</td>
-            <td>{{ row.unit }}<span v-if="row.location" class="hint"> · {{ LOCATION_LABELS[row.location] ?? row.location }}</span></td>
+            <td>
+              {{ row.unit ?? 'No unit' }}<span v-if="row.location" class="hint"> · {{ LOCATION_LABELS[row.location] ?? row.location }}</span>
+              <span v-if="row.source !== 'telegram'" class="chip" :title="SOURCE_LABELS[row.source]">logged by staff</span>
+            </td>
             <td class="preview">{{ row.preview }}<span v-if="row.has_photo" title="Has a photo"> 📷</span></td>
             <td>{{ row.route ? ROUTE_LABELS[row.route] ?? row.route : '–' }}</td>
             <td>{{ STATUS_LABELS[row.status] ?? row.status }}</td>

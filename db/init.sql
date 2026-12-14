@@ -63,7 +63,11 @@ ALTER TABLE staff_users ADD COLUMN company_id INT REFERENCES contractor_companie
 -- One complaint = one ticket, shown as FF-000123
 CREATE TABLE complaints (
     id                 SERIAL PRIMARY KEY,
-    resident_id        INT NOT NULL REFERENCES residents(id),
+    resident_id        INT REFERENCES residents(id),       -- NULL when staff logged it (phone, counter)
+    unit_id            INT REFERENCES units(id),           -- staff-logged only; NULL = common area / not given
+    source             VARCHAR(20) NOT NULL DEFAULT 'telegram'
+        CHECK (source IN ('telegram', 'phone', 'walk_in', 'guardhouse')),
+    logged_by          INT REFERENCES staff_users(id),     -- the staff member who typed it in
     text               VARCHAR(2000) NOT NULL,
     photo_path         TEXT,
     complaint_type     VARCHAR(20),          -- NULL until sorted
@@ -84,7 +88,9 @@ CREATE TABLE complaints (
     sla_due_at         TIMESTAMPTZ,          -- from urgency, see backend/app/sla.py
     approved_by        INT REFERENCES staff_users(id),
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    closed_at          TIMESTAMPTZ
+    closed_at          TIMESTAMPTZ,
+    CONSTRAINT complaints_who_check CHECK ((source = 'telegram' AND resident_id IS NOT NULL)
+        OR (source <> 'telegram' AND resident_id IS NULL AND logged_by IS NOT NULL))
 );
 CREATE INDEX complaints_queue_idx ON complaints (status, urgency, sla_due_at);
 CREATE INDEX complaints_route_idx ON complaints (route, status);

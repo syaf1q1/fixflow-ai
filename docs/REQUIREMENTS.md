@@ -55,6 +55,7 @@ Each requirement has an ID so tests and the demo can point to it. **Priority:** 
 | FR-25 | Every view and action is recorded in an audit log. | M |
 | FR-26 | Renovation applications: code checks the dates and workers (Rules 1.2, 1.4, 1.5); the AI summarises; staff approve or reject; the bot sends a permit number. | M |
 | FR-27 | Staff can search a permit number (guardhouse check) and mark the deposit paid or refunded (no payments in the system). | S |
+| FR-28 | Staff can log a complaint that came by phone, at the counter or from the guardhouse (for when Telegram cannot be used). It gets a ticket number and the same AI and code rules, is not linked to a Telegram account, and the bot sends nothing about it. Added on Day 7. | S |
 
 ## 3. Non-functional requirements
 

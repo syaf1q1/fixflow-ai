@@ -55,6 +55,10 @@ h3 { font-size: 14px; margin: 14px 0 6px; }
 /* Ticket monitoring screen */
 .shell main:has(.table-wrap) { max-width: 1300px; }
 .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.log-form { margin-bottom: 18px; }
+.log-form textarea { width: 100%; margin-bottom: 8px; }
+.log-form .filters input { min-width: 280px; }
 .tile { display: grid; gap: 4px; text-align: left; padding: 14px; background: #fff; color: #1f2933; border: 1px solid #e1e6eb; border-radius: 10px; }
 .tile .count { font-size: 28px; font-weight: 700; }
 .tile.danger:not(.quiet) { background: #fef3f2; border-color: #f97066; color: #b42318; }

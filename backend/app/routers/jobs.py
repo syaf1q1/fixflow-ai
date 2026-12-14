@@ -40,8 +40,8 @@ SELECT j.id, j.complaint_id, j.status, j.contractor_note, j.photo_path IS NOT NU
        c.complaint_type, c.urgency, c.location, c.job_note, c.created_at, u.unit_no, u.block
 FROM jobs j
 JOIN complaints c ON c.id = j.complaint_id
-JOIN residents r ON r.id = c.resident_id
-JOIN units u ON u.id = r.unit_id
+LEFT JOIN residents r ON r.id = c.resident_id
+LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id)
 WHERE j.company_id = :company
 ORDER BY (j.status IN ('done', 'verified')), j.id DESC
 LIMIT 100
@@ -93,7 +93,7 @@ def _own_job(conn: Connection, job_id: int, company_id: int) -> Any:
     """The job, locked, only if it belongs to this company. Another company's job looks like it does not exist."""
     row = conn.execute(
         text("SELECT j.id, j.status, j.complaint_id, c.status AS ticket_status, r.telegram_chat_id, cc.name "
-             "FROM jobs j JOIN complaints c ON c.id = j.complaint_id JOIN residents r ON r.id = c.resident_id "
+             "FROM jobs j JOIN complaints c ON c.id = j.complaint_id LEFT JOIN residents r ON r.id = c.resident_id "
              "JOIN contractor_companies cc ON cc.id = j.company_id "
              "WHERE j.id = :j AND j.company_id = :co FOR UPDATE OF j, c"),
         {"j": job_id, "co": company_id},
@@ -135,7 +135,7 @@ async def update_status(job_id: int, body: StepIn, user: CurrentUser = Depends(c
     job = await run_in_threadpool(_step, job_id, user, body)
     ticket = ticket_no(job.complaint_id)
     sent = False
-    if body.status in BOT_MESSAGE:
+    if body.status in BOT_MESSAGE and job.telegram_chat_id is not None:  # staff-logged tickets have no chat
         try:
             await send_message(job.telegram_chat_id, MESSAGES[BOT_MESSAGE[body.status]].format(ticket=ticket,
                                                                                                company=job.name))

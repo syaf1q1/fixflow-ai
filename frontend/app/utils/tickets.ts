@@ -10,13 +10,14 @@ export interface TicketRow {
   overdue: boolean
   urgency: Urgency | null
   type: string | null
-  unit: string
-  block: string
+  unit: string | null // null: a common-area report logged by staff without a unit
+  block: string | null
   location: string | null
   route: string | null
   status: string
   company: string | null
   has_photo: boolean
+  source: string
   preview: string
 }
 
@@ -56,6 +57,14 @@ export const ROUTE_LABELS: Record<string, string> = {
   approval: 'Approval',
 }
 
+/** How the complaint reached the office. Anything but Telegram was typed in by staff (no bot messages). */
+export const SOURCE_LABELS: Record<string, string> = {
+  telegram: 'Telegram',
+  phone: 'Phone call (logged by staff)',
+  walk_in: 'At the counter (logged by staff)',
+  guardhouse: 'From the guardhouse (logged by staff)',
+}
+
 export const LOCATION_LABELS: Record<string, string> = {
   common_area: 'Common area',
   own_unit: 'Own unit',
@@ -65,6 +74,7 @@ export const LOCATION_LABELS: Record<string, string> = {
 /** Route reasons from backend/app/ai/routing.py in plain words for staff. */
 const REASONS: Record<string, string> = {
   ai_not_sorted: 'The AI could not sort it: a person must read it',
+  logged_by_staff: 'Logged by staff: no Telegram chat to auto-reply to, so read the rule answer to the person',
   workflow_error: 'The AI workflow had an error',
   emergency: 'Emergency',
   permission_request: 'Asks for permission or an exception',

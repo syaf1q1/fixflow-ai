@@ -91,7 +91,7 @@ def test_queue_order_emergency_then_overdue_then_due_time(api):
     assert mine(rows, {normal, overdue, emergency, low}) == [emergency, overdue, normal, low]
     row = next(r for r in rows if r["id"] == overdue)
     assert row["overdue"] is True and row["ticket"] == ticket_no(overdue) and row["unit"] == UNIT
-    assert "telegram" not in str(rows).lower()  # no Telegram ids reach the website
+    assert "telegram_" not in str(rows).lower()  # no Telegram ids reach the website
 
 
 def test_tabs_and_filters(api):
@@ -151,7 +151,7 @@ def test_ticket_page_shows_everything_and_is_audited(api):
     assert page["ticket"] == ticket_no(complaint_id) and page["text"] == "Corridor light broken"
     assert page["route_reasons"] == ["auto_reply_blocked:not_a_policy_case"]
     assert page["ai"]["reason"] == "Common area light" and page["timeline"][0]["by"] == "AI"
-    assert "telegram" not in str(page).lower()
+    assert "telegram_" not in str(page).lower()
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM audit_log WHERE action = 'view_complaint' AND target = :t"),
                             {"t": f"complaint:{complaint_id}"}).scalar_one() == 1

@@ -78,13 +78,20 @@ def fallback_state(complaint_text: str) -> dict[str, Any]:
     }
 
 
-def process_complaint(complaint_id: int, complaint_text: str) -> dict[str, Any]:
-    """Runs the graph and saves the result. Never raises: the resident always gets an answer."""
+def process_complaint(complaint_id: int, complaint_text: str, logged_by_staff: bool = False) -> dict[str, Any]:
+    """Runs the graph and saves the result. Never raises: the resident always gets an answer.
+
+    A complaint logged by staff (phone, counter) has no Telegram chat to auto-reply to, so route A becomes a
+    staff ticket: the staff member reads the house-rule answer to the person instead.
+    """
     try:
         state = run_graph(complaint_id, complaint_text)
     except Exception as error:  # noqa: BLE001
         print(f"AI workflow failed for complaint {complaint_id}: {type(error).__name__}. Sent to staff.")
         state = fallback_state(complaint_text)
+    if logged_by_staff and state.get("route") == "auto_reply":
+        state = {**state, "route": "staff", "status": "open",
+                 "route_reasons": [*state.get("route_reasons", []), "logged_by_staff"]}
     save_result(complaint_id, state)
     return state
 
@@ -113,7 +120,7 @@ def decide(complaint_id: int, staff_id: int, approve: bool, reply: str) -> Decis
     with get_engine().begin() as conn:
         row = conn.execute(
             text(
-                "SELECT c.status, r.telegram_chat_id FROM complaints c JOIN residents r ON r.id = c.resident_id "
+                "SELECT c.status, r.telegram_chat_id FROM complaints c LEFT JOIN residents r ON r.id = c.resident_id "
                 "WHERE c.id = :c FOR UPDATE OF c"  # two staff clicking at once: the second one waits, then fails
             ),
             {"c": complaint_id},

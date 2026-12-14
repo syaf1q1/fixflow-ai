@@ -119,7 +119,7 @@ def test_staff_api_never_returns_telegram_ids(db):
     page = client.get(f"/complaints/{mine[0]['id']}").json()
     for data in (rows, page):
         assert str(RESIDENT) not in str(data)
-        assert "telegram" not in str(data).lower()
+        assert "telegram_" not in str(data).lower()
 
 
 # ---- NFR-03: size limits on the website API ----

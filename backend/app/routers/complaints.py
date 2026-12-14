@@ -12,13 +12,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import Connection, text
 
-from app.ai.workflow import DecisionError, decide
+from app.ai.rules import find_emergencies
+from app.ai.workflow import DecisionError, decide, process_complaint
 from app.audit import audit
 from app.bot.handlers import MESSAGES, ticket_no
 from app.bot.telegram_api import send_message
@@ -49,13 +50,13 @@ _TICKET = re.compile(r"^\s*(?:FF-?)?0*(\d{1,9})\s*$", re.IGNORECASE)
 DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected
 
 _LIST_SQL = """
-SELECT c.id, c.created_at, c.urgency, c.complaint_type, c.location, c.route, c.status, c.text,
+SELECT c.id, c.created_at, c.urgency, c.complaint_type, c.location, c.route, c.status, c.text, c.source,
        c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block,
        (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
         WHERE j.complaint_id = c.id ORDER BY j.id DESC LIMIT 1) AS company
 FROM complaints c
-JOIN residents r ON r.id = c.resident_id
-JOIN units u ON u.id = r.unit_id
+LEFT JOIN residents r ON r.id = c.resident_id
+LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id)  -- staff-logged tickets keep the unit themselves
 WHERE {where}
 ORDER BY c.created_at DESC
 LIMIT :limit
@@ -126,6 +127,7 @@ def list_complaints(
             "status": r.status,
             "company": r.company,
             "has_photo": r.has_photo,
+            "source": r.source,
             "preview": r.text[:80],
         }
         for r in rows
@@ -154,11 +156,71 @@ def summary(conn: Connection = Depends(get_db)) -> dict[str, int]:
     }
 
 
+Source = Literal["phone", "walk_in", "guardhouse"]
+_UNIT = re.compile(r"^[AB]-\d{2}-\d{2}$")
+
+
+class LogIn(BaseModel):
+    """A complaint that reached the office without Telegram (no signal, no internet, the bot is down)."""
+
+    source: Source
+    unit: str | None = Field(default=None, max_length=10, description="e.g. A-12-03; empty for a common-area report")
+    text: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("text")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Write what the person reported.")
+        return value
+
+    @field_validator("unit")
+    @classmethod
+    def unit_format(cls, value: str | None) -> str | None:
+        value = (value or "").strip().upper() or None
+        if value is not None and not _UNIT.match(value):
+            raise ValueError("Write the unit like A-12-03, or leave it empty.")
+        return value
+
+
+class LoggedOut(BaseModel):
+    id: int
+    ticket: str
+    emergency: bool  # code rules matched: the website reminds staff to call the guardhouse / lift rescue now
+
+
+@router.post("", status_code=201)
+def log_complaint(body: LogIn, background: BackgroundTasks, user: CurrentUser = Depends(staff_only)) -> LoggedOut:
+    """Staff type in a complaint that came by phone, at the counter or from the guardhouse.
+
+    It gets a ticket number and goes through the same AI workflow and code rules as a Telegram complaint.
+    It is not linked to any Telegram account (the caller's identity is not checked), so the bot never
+    messages anyone about it: staff call the person back.
+    """
+    detail = {"phone": "Phone call", "walk_in": "At the office counter", "guardhouse": "From the guardhouse"}
+    with get_engine().begin() as conn:  # saved (committed) before the AI runs, as for Telegram complaints (FR-16)
+        unit_id = None
+        if body.unit:
+            unit_id = conn.execute(text("SELECT id FROM units WHERE unit_no = :u"), {"u": body.unit}).scalar()
+            if unit_id is None:
+                raise HTTPException(status_code=422, detail="There is no unit with that number.")
+        complaint_id = conn.execute(
+            text("INSERT INTO complaints (unit_id, source, logged_by, text) VALUES (:u, :s, :by, :t) RETURNING id"),
+            {"u": unit_id, "s": body.source, "by": user.id, "t": body.text},
+        ).scalar_one()
+        _record(conn, complaint_id, user, "created", f"Logged by staff: {detail[body.source]}")
+    # The AI runs after the answer, so the staff member is not kept waiting (about 5 seconds).
+    background.add_task(process_complaint, complaint_id, body.text, True)
+    return LoggedOut(id=complaint_id, ticket=ticket_no(complaint_id), emergency=bool(find_emergencies(body.text)))
+
+
 def _load(conn: Connection, complaint_id: int) -> Any:
     row = conn.execute(
         text(
-            "SELECT c.*, u.unit_no, u.block, r.telegram_chat_id FROM complaints c "
-            "JOIN residents r ON r.id = c.resident_id JOIN units u ON u.id = r.unit_id WHERE c.id = :c"
+            "SELECT c.*, u.unit_no, u.block, r.telegram_chat_id, s.email AS logged_by_email FROM complaints c "
+            "LEFT JOIN residents r ON r.id = c.resident_id LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id) "
+            "LEFT JOIN staff_users s ON s.id = c.logged_by WHERE c.id = :c"
         ),
         {"c": complaint_id},
     ).mappings().first()
@@ -200,6 +262,9 @@ def get_complaint(
         "unit": row["unit_no"],
         "block": row["block"],
         "has_photo": row["photo_path"] is not None,
+        "source": row["source"],
+        "logged_by": row["logged_by_email"],
+        "can_message": row["telegram_chat_id"] is not None,  # staff-logged tickets: call the person back
         "created_at": row["created_at"],
         "due_at": None if row["status"] in DONE_STATUSES else sla_due(row["created_at"], row["urgency"]),
         "overdue": is_overdue(row["created_at"], row["urgency"], row["status"], now),
@@ -269,8 +334,11 @@ class SentOut(BaseModel):
     sent_to_resident: bool
 
 
-async def _tell_resident(chat_id: int, message: str, ticket: str) -> bool:
-    """Sends a bot message. The action is already saved, so a Telegram error only means "not delivered"."""
+async def _tell_resident(chat_id: int | None, message: str, ticket: str) -> bool:
+    """Sends a bot message. The action is already saved, so a Telegram error only means "not delivered".
+    A ticket that staff logged (phone, counter) has no chat: nothing is sent and staff call the person back."""
+    if chat_id is None:
+        return False
     try:
         await send_message(chat_id, message)
         return True
@@ -295,6 +363,9 @@ def _save_message(complaint_id: int, user: CurrentUser, message: str) -> tuple[i
             raise HTTPException(status_code=409, detail="This ticket is closed.")
         if row["status"] == "waiting_approval":
             raise HTTPException(status_code=409, detail="Approve or reject this ticket instead.")
+        if row["telegram_chat_id"] is None:
+            raise HTTPException(status_code=409, detail="This ticket was logged by staff, so there is no Telegram "
+                                                        "chat. Call the person back instead.")
         _record(conn, complaint_id, user, "staff_reply", message[:200])
         return row["telegram_chat_id"], row["status"]
 
@@ -311,7 +382,7 @@ async def message_resident(complaint_id: int, body: TextIn, user: CurrentUser = 
 def _close(complaint_id: int, user: CurrentUser, note: str | None) -> int:
     with get_engine().begin() as conn:
         row = conn.execute(
-            text("SELECT c.status, r.telegram_chat_id FROM complaints c JOIN residents r ON r.id = c.resident_id "
+            text("SELECT c.status, r.telegram_chat_id FROM complaints c LEFT JOIN residents r ON r.id = c.resident_id "
                  "WHERE c.id = :c FOR UPDATE OF c"),
             {"c": complaint_id},
         ).first()
@@ -402,7 +473,7 @@ def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> tuple[int, 
     with get_engine().begin() as conn:
         row = conn.execute(
             text("SELECT c.status, c.location, r.telegram_chat_id FROM complaints c "
-                 "JOIN residents r ON r.id = c.resident_id WHERE c.id = :c FOR UPDATE OF c"),
+                 "LEFT JOIN residents r ON r.id = c.resident_id WHERE c.id = :c FOR UPDATE OF c"),
             {"c": complaint_id},
         ).first()
         if row is None:
