@@ -1,46 +1,345 @@
-"""Staff ticket monitoring and decisions (FR-21 to FR-23). Design: docs/WORKFLOWS.md, sections 2-3."""
+"""Staff ticket monitoring and decisions (FR-21 to FR-23). Design: docs/WORKFLOWS.md, sections 2-3.
+
+Every filter value is checked against an allow-list and passed to SQL as a parameter (NFR-04).
+Resident text is returned as plain text; the website shows it with {{ }} only (never v-html).
+Telegram ids, names and phone numbers are never returned (PDPA).
+"""
 
 import logging
+import re
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import Connection, text
 
 from app.ai.workflow import DecisionError, decide
+from app.audit import audit
 from app.bot.handlers import MESSAGES, ticket_no
 from app.bot.telegram_api import send_message
+from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
+from app.photos import UPLOAD_DIR
+from app.sla import FINISHED_STATUSES, is_overdue, queue_sort_key, sla_due
 
 logger = logging.getLogger(__name__)
+MALAYSIA_TIME = timezone(timedelta(hours=8))
+LIST_LIMIT = 200
 
 # Every route in this file is for staff and admins only (checked on the server, NFR-01).
-router = APIRouter(
-    prefix="/complaints",
-    tags=["complaints"],
-    dependencies=[Depends(require_roles("staff", "admin"))],
-)
+staff_only = require_roles("staff", "admin")
+router = APIRouter(prefix="/complaints", tags=["complaints"], dependencies=[Depends(staff_only)])
+
+Tab = Literal["active", "approval", "staff", "auto_replied", "closed"]
+Status = Literal["new", "not_sorted", "auto_replied", "open", "waiting_approval", "approved", "rejected",
+                 "assigned", "in_progress", "done", "closed"]
+Urgency = Literal["low", "normal", "high", "emergency"]
+ComplaintType = Literal["plumbing", "electrical", "lift", "security", "cleanliness", "facilities", "noise",
+                        "renovation", "other"]
+Block = Literal["A", "B"]
+
+_TICKET = re.compile(r"^\s*(?:FF-?)?0*(\d{1,9})\s*$", re.IGNORECASE)
+
+# Finished tickets: no due time, cannot be closed again.
+DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected
+
+_LIST_SQL = """
+SELECT c.id, c.created_at, c.urgency, c.complaint_type, c.location, c.route, c.status, c.text,
+       c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block,
+       (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
+        WHERE j.complaint_id = c.id ORDER BY j.id DESC LIMIT 1) AS company
+FROM complaints c
+JOIN residents r ON r.id = c.resident_id
+JOIN units u ON u.id = r.unit_id
+WHERE {where}
+ORDER BY c.created_at DESC
+LIMIT :limit
+"""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _due(row: Any) -> datetime | None:
+    return None if row.status in DONE_STATUSES else sla_due(row.created_at, row.urgency)
 
 
 @router.get("")
-def list_complaints() -> None:
-    # TODO (Day 4): staff only. Filters: route, status, urgency, type, block, company, q (ticket no).
-    #   Order with app.sla.queue_sort_key: emergency first, then overdue, then due time.
-    #   Every filter value is checked against an allow-list and passed as a SQL parameter.
-    raise HTTPException(status_code=501, detail="Not built yet")
+def list_complaints(
+    tab: Tab = "active",
+    status: Status | None = None,
+    urgency: Urgency | None = None,
+    type: ComplaintType | None = None,  # noqa: A002 - query name shown on the website
+    block: Block | None = None,
+    q: str | None = Query(default=None, max_length=100, description="Ticket number (FF-000123) or words"),
+    conn: Connection = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """The ticket queue: emergencies first, then overdue, then the soonest due time (app/sla.py)."""
+    where = ["true"]
+    params: dict[str, Any] = {"limit": LIST_LIMIT, "done": list(DONE_STATUSES)}
+    if tab == "active":
+        where.append("c.status <> ALL(:done)")
+    elif tab == "approval":
+        where.append("c.route = 'approval'")
+    elif tab == "staff":
+        where.append("c.route = 'staff' AND c.status <> ALL(:done)")
+    elif tab == "auto_replied":
+        where.append("c.status = 'auto_replied'")
+    else:  # closed
+        where.append("c.status IN ('closed', 'rejected')")
+    for name, value in (("status", status), ("urgency", urgency), ("complaint_type", type), ("block", block)):
+        if value:
+            column = "u.block" if name == "block" else f"c.{name}"
+            where.append(f"{column} = :{name}")  # column names come from this fixed list, never from the user
+            params[name] = value
+    if q and q.strip():
+        number = _TICKET.match(q)
+        if number:
+            where.append("c.id = :ticket_id")
+            params["ticket_id"] = int(number.group(1))
+        else:
+            where.append("position(lower(:words) in lower(c.text)) > 0")  # no LIKE: % and _ stay plain text
+            params["words"] = q.strip()
+
+    rows = conn.execute(text(_LIST_SQL.format(where=" AND ".join(where))), params).all()
+    now = _now()
+    rows = sorted(rows, key=lambda r: queue_sort_key(r.created_at, r.urgency, r.status, now))
+    return [
+        {
+            "id": r.id,
+            "ticket": ticket_no(r.id),
+            "created_at": r.created_at,
+            "due_at": _due(r),
+            "overdue": is_overdue(r.created_at, r.urgency, r.status, now),
+            "urgency": r.urgency,
+            "type": r.complaint_type,
+            "unit": r.unit_no,
+            "block": r.block,
+            "location": r.location,
+            "route": r.route,
+            "status": r.status,
+            "company": r.company,
+            "has_photo": r.has_photo,
+            "preview": r.text[:80],
+        }
+        for r in rows
+    ]
 
 
 @router.get("/summary")
-def summary() -> None:
-    # TODO (Day 4): staff only. Counts: open, emergency, waiting_approval, overdue, auto_replied_today.
-    raise HTTPException(status_code=501, detail="Not built yet")
+def summary(conn: Connection = Depends(get_db)) -> dict[str, int]:
+    """The count tiles at the top of the monitoring screen."""
+    rows = conn.execute(
+        text("SELECT created_at, urgency, status FROM complaints WHERE status <> ALL(:done)"),
+        {"done": list(DONE_STATUSES)},
+    ).all()
+    now = _now()
+    start_of_day = datetime.now(MALAYSIA_TIME).replace(hour=0, minute=0, second=0, microsecond=0)
+    auto_replied_today = conn.execute(
+        text("SELECT count(*) FROM complaints WHERE status = 'auto_replied' AND created_at >= :d"),
+        {"d": start_of_day},
+    ).scalar_one()
+    return {
+        "open": len(rows),
+        "emergency": sum(r.urgency == "emergency" for r in rows),
+        "waiting_approval": sum(r.status == "waiting_approval" for r in rows),
+        "overdue": sum(is_overdue(r.created_at, r.urgency, r.status, now) for r in rows),
+        "auto_replied_today": auto_replied_today,
+    }
+
+
+def _load(conn: Connection, complaint_id: int) -> Any:
+    row = conn.execute(
+        text(
+            "SELECT c.*, u.unit_no, u.block, r.telegram_chat_id FROM complaints c "
+            "JOIN residents r ON r.id = c.resident_id JOIN units u ON u.id = r.unit_id WHERE c.id = :c"
+        ),
+        {"c": complaint_id},
+    ).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Ticket not found.")
+    return row
 
 
 @router.get("/{complaint_id}")
-def get_complaint(complaint_id: int) -> None:
-    # TODO (Day 4): staff only. Return the ticket, AI result, route + route_reasons, draft and the
-    #   complaint_events timeline. Write an audit_log "view" row.
-    raise HTTPException(status_code=501, detail="Not built yet")
+def get_complaint(
+    complaint_id: int, conn: Connection = Depends(get_db), user: CurrentUser = Depends(staff_only)
+) -> dict[str, Any]:
+    """One ticket: the complaint, the AI result, why it took this route, the draft, jobs and the timeline."""
+    row = _load(conn, complaint_id)
+    events = conn.execute(
+        text(
+            "SELECT e.created_at, e.actor_type, e.event, e.detail, s.email AS staff_email, cc.name AS company "
+            "FROM complaint_events e "
+            "LEFT JOIN staff_users s ON e.actor_type IN ('staff', 'contractor') AND s.id = e.actor_id "
+            "LEFT JOIN contractor_companies cc ON cc.id = s.company_id "
+            "WHERE e.complaint_id = :c ORDER BY e.id"
+        ),
+        {"c": complaint_id},
+    ).all()
+    jobs = conn.execute(
+        text(
+            "SELECT j.id, j.status, j.contractor_note, j.updated_at, cc.name AS company, cc.trade "
+            "FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id WHERE j.complaint_id = :c ORDER BY j.id"
+        ),
+        {"c": complaint_id},
+    ).mappings().all()
+    audit(conn, user.role, user.id, "view_complaint", f"complaint:{complaint_id}")
+    now = _now()
+    return {
+        "id": row["id"],
+        "ticket": ticket_no(row["id"]),
+        "text": row["text"],
+        "unit": row["unit_no"],
+        "block": row["block"],
+        "has_photo": row["photo_path"] is not None,
+        "created_at": row["created_at"],
+        "due_at": None if row["status"] in DONE_STATUSES else sla_due(row["created_at"], row["urgency"]),
+        "overdue": is_overdue(row["created_at"], row["urgency"], row["status"], now),
+        "closed_at": row["closed_at"],
+        "status": row["status"],
+        "ai": {
+            "type": row["complaint_type"],
+            "urgency": row["urgency"],
+            "location": row["location"],
+            "request_type": row["request_type"],
+            "suggested_route": row["suggested_route"],
+            "reason": row["ai_reason"],
+            "emergency_rules": row["emergency_rules"] or [],
+        },
+        "route": row["route"],
+        "route_reasons": row["route_reasons"] or [],
+        "rule_quoted": row["rule_quoted"],
+        "draft_reply": row["draft_reply"],
+        "job_note": row["job_note"],
+        "jobs": [dict(job) for job in jobs],
+        "timeline": [
+            {
+                "at": e.created_at,
+                "event": e.event,
+                "detail": e.detail,
+                "by": e.company or e.staff_email or {"resident": "Resident", "ai": "AI", "system": "System"}.get(
+                    e.actor_type, e.actor_type),
+            }
+            for e in events
+        ],
+    }
+
+
+@router.get("/{complaint_id}/photo")
+def get_photo(
+    complaint_id: int, conn: Connection = Depends(get_db), user: CurrentUser = Depends(staff_only)
+) -> FileResponse:
+    """The resident's photo, only behind the staff login (photos are never public files)."""
+    photo = conn.execute(text("SELECT photo_path FROM complaints WHERE id = :c"), {"c": complaint_id}).scalar()
+    path = UPLOAD_DIR / Path(photo or "").name  # only the plain file name: no "../" tricks
+    if not photo or not path.is_file():
+        raise HTTPException(status_code=404, detail="No photo for this ticket.")
+    audit(conn, user.role, user.id, "view_photo", f"complaint:{complaint_id}")
+    media = "image/png" if path.suffix == ".png" else "image/jpeg"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, no-store"})
+
+
+class TextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("text")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Write a message.")
+        return value
+
+
+class CloseIn(BaseModel):
+    note: str | None = Field(default=None, max_length=1000, description="Optional message for the resident")
+
+
+class SentOut(BaseModel):
+    ticket: str
+    status: str
+    sent_to_resident: bool
+
+
+async def _tell_resident(chat_id: int, message: str, ticket: str) -> bool:
+    """Sends a bot message. The action is already saved, so a Telegram error only means "not delivered"."""
+    try:
+        await send_message(chat_id, message)
+        return True
+    except httpx.HTTPError as error:
+        logger.warning("Message for %s not sent: %s", ticket, type(error).__name__)
+        return False
+
+
+def _record(conn: Connection, complaint_id: int, user: CurrentUser, event: str, detail: str | None) -> None:
+    conn.execute(
+        text("INSERT INTO complaint_events (complaint_id, actor_type, actor_id, event, detail) "
+             "VALUES (:c, 'staff', :u, :e, :d)"),
+        {"c": complaint_id, "u": user.id, "e": event, "d": detail},
+    )
+    audit(conn, user.role, user.id, event, f"complaint:{complaint_id}")
+
+
+def _save_message(complaint_id: int, user: CurrentUser, message: str) -> tuple[int, str]:
+    with get_engine().begin() as conn:
+        row = _load(conn, complaint_id)
+        if row["status"] in ("closed", "rejected"):
+            raise HTTPException(status_code=409, detail="This ticket is closed.")
+        if row["status"] == "waiting_approval":
+            raise HTTPException(status_code=409, detail="Approve or reject this ticket instead.")
+        _record(conn, complaint_id, user, "staff_reply", message[:200])
+        return row["telegram_chat_id"], row["status"]
+
+
+@router.post("/{complaint_id}/message")
+async def message_resident(complaint_id: int, body: TextIn, user: CurrentUser = Depends(staff_only)) -> SentOut:
+    """Staff write to the resident through the bot (for example a rule question the house rules do not answer)."""
+    chat_id, status = await run_in_threadpool(_save_message, complaint_id, user, body.text)
+    ticket = ticket_no(complaint_id)
+    sent = await _tell_resident(chat_id, MESSAGES["decision"].format(ticket=ticket, reply=body.text), ticket)
+    return SentOut(ticket=ticket, status=status, sent_to_resident=sent)
+
+
+def _close(complaint_id: int, user: CurrentUser, note: str | None) -> int:
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT c.status, r.telegram_chat_id FROM complaints c JOIN residents r ON r.id = c.resident_id "
+                 "WHERE c.id = :c FOR UPDATE OF c"),
+            {"c": complaint_id},
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Ticket not found.")
+        if row.status in ("closed", "rejected"):
+            raise HTTPException(status_code=409, detail="This ticket is already closed.")
+        if row.status == "waiting_approval":
+            raise HTTPException(status_code=409, detail="Approve or reject this ticket first.")
+        conn.execute(
+            text("UPDATE complaints SET status = 'closed', closed_at = now(), sla_due_at = NULL WHERE id = :c"),
+            {"c": complaint_id},
+        )
+        conn.execute(
+            text("UPDATE jobs SET status = 'verified', updated_at = now() WHERE complaint_id = :c AND status = 'done'"),
+            {"c": complaint_id},
+        )
+        _record(conn, complaint_id, user, "closed", note)
+        return row.telegram_chat_id
+
+
+@router.post("/{complaint_id}/close")
+async def close(complaint_id: int, body: CloseIn, user: CurrentUser = Depends(staff_only)) -> SentOut:
+    """Close a ticket after checking the work. The bot tells the resident (with the note, if any)."""
+    note = (body.note or "").strip() or None
+    chat_id = await run_in_threadpool(_close, complaint_id, user, note)
+    ticket = ticket_no(complaint_id)
+    message = MESSAGES["closed"].format(ticket=ticket) + (f"\n\n{note}" if note else "")
+    return SentOut(ticket=ticket, status="closed", sent_to_resident=await _tell_resident(chat_id, message, ticket))
 
 
 class DecisionIn(BaseModel):
@@ -56,39 +355,20 @@ class DecisionIn(BaseModel):
         return value
 
 
-class DecisionOut(BaseModel):
-    ticket: str
-    status: str
-    sent_to_resident: bool
-
-
 @router.post("/{complaint_id}/decision")
-async def decide_complaint(
-    complaint_id: int, body: DecisionIn, user: CurrentUser = Depends(require_roles("staff", "admin"))
-) -> DecisionOut:
+async def decide_complaint(complaint_id: int, body: DecisionIn, user: CurrentUser = Depends(staff_only)) -> SentOut:
     """Approve or reject a ticket that waits for approval. Resumes the paused AI workflow, then tells the resident."""
     try:
         result = await run_in_threadpool(decide, complaint_id, user.id, body.approve, body.reply)
     except DecisionError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from None
     ticket = ticket_no(complaint_id)
-    try:
-        await send_message(result.chat_id, MESSAGES["decision"].format(ticket=ticket, reply=result.reply))
-        sent = True
-    except httpx.HTTPError as error:  # the decision is saved; staff can see it was not delivered
-        logger.warning("Decision for %s saved but not sent: %s", ticket, type(error).__name__)
-        sent = False
-    return DecisionOut(ticket=ticket, status=result.status, sent_to_resident=sent)
+    sent = await _tell_resident(result.chat_id, MESSAGES["decision"].format(ticket=ticket, reply=result.reply), ticket)
+    return SentOut(ticket=ticket, status=result.status, sent_to_resident=sent)
 
 
 @router.post("/{complaint_id}/assign")
 def assign(complaint_id: int) -> None:
-    # TODO (Day 4): staff only. Create a job for a JMB panel company (contractor_companies, active only).
+    # TODO (Day 4, step 3): staff only. Create a job for a JMB panel company (contractor_companies, active only).
     #   Common-area tickets only; own-unit work is the owner's own contractor (docs/WORKFLOWS.md 4.2).
-    raise HTTPException(status_code=501, detail="Not built yet")
-
-
-@router.post("/{complaint_id}/close")
-def close(complaint_id: int) -> None:
-    # TODO (Day 4): staff only. Close after checking the work; the bot tells the resident.
     raise HTTPException(status_code=501, detail="Not built yet")

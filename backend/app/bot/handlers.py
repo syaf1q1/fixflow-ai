@@ -58,6 +58,9 @@ MESSAGES = {
     "decision": (
         "Jawapan pengurusan untuk {ticket} / Management reply for {ticket}:\n\n{reply}"
     ),
+    "closed": (
+        "Tiket {ticket} telah ditutup oleh pejabat pengurusan. / Ticket {ticket} has been closed by the management office."
+    ),
     "auto_reply_footer": (
         "Bukan jawapan yang anda perlukan? Taip /staff {ticket}\n"
         "Not what you need? Type /staff {ticket} to reach the office."
