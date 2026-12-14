@@ -15,6 +15,11 @@ def _required(name: str) -> str:
     return value
 
 
+def _optional_float(name: str) -> float | None:
+    value = os.getenv(name, "").strip()
+    return float(value) if value else None
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -38,6 +43,11 @@ class Settings:
     max_complaint_chars: int = 2000
     max_photo_bytes: int = 5 * 1024 * 1024
     messages_per_minute: int = 5
+    # AI (Day 3). If the AI is slower than this, the complaint goes to staff instead (FR-16).
+    ai_timeout_seconds: float = 20.0
+    # Price per 1 million tokens, from the OpenAI pricing page. Empty = cost not recorded.
+    openai_input_usd_per_1m: float | None = None
+    openai_output_usd_per_1m: float | None = None
 
 
 def load_settings() -> Settings:
@@ -57,4 +67,7 @@ def load_settings() -> Settings:
         smtp_password=os.getenv("SMTP_PASSWORD", ""),
         smtp_tls=os.getenv("SMTP_TLS", "false").lower() == "true",
         cookie_secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+        ai_timeout_seconds=float(os.getenv("AI_TIMEOUT_SECONDS", "20")),
+        openai_input_usd_per_1m=_optional_float("OPENAI_INPUT_USD_PER_1M"),
+        openai_output_usd_per_1m=_optional_float("OPENAI_OUTPUT_USD_PER_1M"),
     )

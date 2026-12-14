@@ -12,9 +12,11 @@ SupportDesk LangGraph project). Staff approval on the website resumes the graph.
 
 from typing import TypedDict
 
+from app.ai.llm import call_structured, load_prompt, remove_tags
 from app.ai.masking import mask_personal_data
 from app.ai.routing import decide_route
 from app.ai.rules import apply_emergency_rules
+from app.ai.schemas import Classification
 
 
 class ComplaintState(TypedDict, total=False):
@@ -38,16 +40,25 @@ class ComplaintState(TypedDict, total=False):
 
 
 def mask_node(state: ComplaintState) -> ComplaintState:
-    return {"masked_text": mask_personal_data(state["original_text"])}
+    """FR-15: remove emails, IC and phone numbers, and our prompt tags, before anything goes to the AI."""
+    return {"masked_text": remove_tags(mask_personal_data(state["original_text"]))}
 
 
 def classify_node(state: ComplaintState) -> ComplaintState:
-    # TODO (Day 3): call the LLM with prompts/classify.md and structured output (schemas.Classification).
-    #   Send only state["masked_text"]. Return ai_ok=True plus the fields.
-    #   On invalid output: retry once, then return {"ai_ok": False}.
-    #   On timeout / API error: return {"ai_ok": False} so staff still see the complaint (FR-16).
-    #   Log model, tokens, time and cost.
-    raise NotImplementedError
+    """AI step 1: sort the complaint. Only the masked text is sent. Any failure -> ai_ok False (goes to staff)."""
+    prompt = load_prompt("classify").format(complaint=state["masked_text"])
+    result = call_structured("classify", prompt, Classification, state.get("complaint_id"))
+    if result is None:
+        return {"ai_ok": False}
+    return {
+        "ai_ok": True,
+        "complaint_type": result.complaint_type,
+        "ai_urgency": result.urgency,
+        "location": result.location,
+        "request_type": result.request_type,
+        "suggested_route": result.suggested_route,
+        "route_reasons": [f"AI: {result.reason}"],
+    }
 
 
 def emergency_rules_node(state: ComplaintState) -> ComplaintState:

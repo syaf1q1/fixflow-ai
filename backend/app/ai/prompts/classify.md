@@ -26,6 +26,9 @@ Choose:
   - approval: the management must decide (permission, exception, money, dispute between residents)
 - reason: one short sentence
 
+Answer with ONE JSON object and nothing else, with exactly these keys:
+complaint_type, urgency, location, request_type, suggested_route, reason
+
 <complaint>
 {complaint}
 </complaint>
