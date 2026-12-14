@@ -1,8 +1,15 @@
 """Staff ticket monitoring and decisions (FR-21 to FR-23). Design: docs/WORKFLOWS.md, sections 2-3."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
-router = APIRouter(prefix="/complaints", tags=["complaints"])
+from app.deps import require_roles
+
+# Every route in this file is for staff and admins only (checked on the server, NFR-01).
+router = APIRouter(
+    prefix="/complaints",
+    tags=["complaints"],
+    dependencies=[Depends(require_roles("staff", "admin"))],
+)
 
 
 @router.get("")

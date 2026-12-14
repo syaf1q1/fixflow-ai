@@ -39,11 +39,21 @@ CREATE TABLE staff_users (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- One-time links in the "verify your email" message (FR-20). Only a SHA-256 hash of the link token is stored.
+CREATE TABLE email_verifications (
+    id          SERIAL PRIMARY KEY,
+    user_id     INT NOT NULL REFERENCES staff_users(id) ON DELETE CASCADE,
+    token_hash  CHAR(64) UNIQUE NOT NULL,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    used_at     TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- JMB-appointed contractor companies (the "panel"). Only admins add them. (docs/WORKFLOWS.md 4.1)
 -- Owner-appointed contractors are NOT stored here and get no login; see renovation_applications.
 CREATE TABLE contractor_companies (
     id            SERIAL PRIMARY KEY,
-    name          VARCHAR(150) NOT NULL,
+    name          VARCHAR(150) UNIQUE NOT NULL,
     trade         VARCHAR(20)  NOT NULL,    -- plumbing, electrical, lift, cleaning, security, general
     active        BOOLEAN NOT NULL DEFAULT true
 );

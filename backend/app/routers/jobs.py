@@ -1,8 +1,15 @@
 """JMB contractor jobs (FR-24). A contractor only ever sees their own company's jobs (NFR-01)."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
-router = APIRouter(prefix="/jobs", tags=["jobs"])
+from app.deps import require_roles
+
+# Every route in this file is for JMB contractors only (checked on the server, NFR-01).
+router = APIRouter(
+    prefix="/jobs",
+    tags=["jobs"],
+    dependencies=[Depends(require_roles("contractor"))],
+)
 
 
 @router.get("")

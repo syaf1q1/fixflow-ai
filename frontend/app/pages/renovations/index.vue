@@ -5,6 +5,7 @@
 //   - Approve (creates permit number) or Reject with a reason -> POST /renovations/:id/decision
 //   - Search by permit number (guardhouse check); mark deposit paid / refunded
 // Show resident text with {{ }} only. Never use v-html with resident text.
+definePageMeta({ roles: ['staff', 'admin'] })
 </script>
 
 <template>

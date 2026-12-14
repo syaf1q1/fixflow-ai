@@ -41,6 +41,10 @@
 | Due times by urgency, shown as overdue | Staff see at a glance what is late | Targets are mock values for the demo |
 | AI does not read photos | Keeps the one-week scope realistic | Staff must look at photos themselves |
 | Parameterised SQL with SQLAlchemy Core | Clear SQL (as learned in the database module) and safe from SQL injection | More SQL to write than an ORM |
+| Website login in an httpOnly, SameSite=Strict cookie (JWT inside) | Page scripts cannot read it (XSS cannot steal it) and other sites cannot use it (CSRF) | Website and API must use the same host name (`localhost`) |
+| Admin invites; the user sets their own password through the email link | The admin never knows a password; the email is proven at the same time | Needs a mail server (Mailpit in development) |
+| Same "wrong email or password" message and timing for unknown emails | An attacker cannot find out which emails have accounts | A user who mistypes their email gets a less specific message |
+| Registration codes stored as a keyed hash (HMAC), not bcrypt | 200 codes hash in milliseconds; without the server key the hashes are useless | Changing `JWT_SECRET` makes the unused codes invalid (run the seed again) |
 
 _TODO (Day 7): add any new decisions made during the build week._
 

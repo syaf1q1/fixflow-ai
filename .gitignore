@@ -18,6 +18,8 @@ dist/
 
 # Uploaded photos and local data
 uploads/
+# Plain registration codes made by the seed script (like printed slips: never in Git)
+*.local.csv
 *.log
 
 # Editors and OS
@@ -25,3 +27,4 @@ uploads/
 .idea/
 .DS_Store
 Thumbs.db
+

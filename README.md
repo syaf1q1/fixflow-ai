@@ -27,14 +27,16 @@ fixflow-ai/
 │   │   ├── main.py          FastAPI app and routes
 │   │   ├── config.py        Settings read from .env
 │   │   ├── db.py            Database connection (parameterised SQL only)
-│   │   ├── routers/         auth, telegram webhook, complaints, jobs
+│   │   ├── deps.py          Who is logged in, and role checks for every website route
+│   │   ├── seed.py          Mock data: 200 units, registration codes, contractor panel, test accounts
+│   │   ├── routers/         auth, users (admin), telegram webhook, complaints, jobs, renovations
 │   │   ├── bot/             Telegram Bot API calls and message handling
 │   │   ├── ai/              LangGraph workflow, emergency rules, data masking, prompts
-│   │   └── security/        passwords, Telegram secret check
+│   │   └── security/        passwords, lockout, login tokens, registration codes, Telegram secret check
 │   ├── tests/               pytest tests
 │   └── requirements.txt
 ├── frontend/                Nuxt 4 staff and contractor website
-├── db/init.sql              Database tables (PostgreSQL + pgvector)
+├── db/init.sql              Database tables (PostgreSQL + pgvector); db/migrations/ for existing databases
 ├── data/                    Mock condo data: house rules, sample units
 ├── eval/                    AI test set (30+ sample complaints with correct answers)
 ├── load_test/               Locust load test
@@ -48,13 +50,20 @@ Requirements: Docker Desktop, Anaconda (or Miniconda), Node 22.13+.
 
 **1. Settings.** Copy `.env.example` to `.env` and fill in every value (see the comments in the file).
 
-**2. Database and Redis** (in Docker, opened to this computer only):
+**2. Database, Redis and Mailpit** (in Docker, opened to this computer only):
 
 ```powershell
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db redis
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db redis mailpit
 ```
 
-The database is on port **5433** on your computer, so it does not clash with a local PostgreSQL on 5432.
+- The database is on port **5433** on your computer, so it does not clash with a local PostgreSQL on 5432.
+- In `.env`, use `127.0.0.1` (not `localhost`) for the database and Redis: on Windows `localhost` first tries
+  IPv6, which Docker does not answer, and the connection hangs.
+- Mailpit catches the "verify your email" messages: read them at http://localhost:8025. No real email is sent.
+  To send real email instead (e.g. Gmail with an app password), fill in the `SMTP_*` lines shown in
+  `.env.example` and restart the backend. The mailer refuses to log in without TLS.
+- A database created before Day 1 needs the new table once:
+  `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/001_day1_login.sql`
 
 **3. Backend** (Anaconda Prompt):
 
@@ -62,8 +71,12 @@ The database is on port **5433** on your computer, so it does not clash with a l
 conda env create -f environment.yml
 conda activate fixflow
 cd backend
+python -m app.seed
 uvicorn app.main:app --reload
 ```
+
+`python -m app.seed` adds the mock data (safe to run again). Start `uvicorn` from this Anaconda Prompt with
+`fixflow` active, not from a plain terminal: the system Python does not have the project's packages.
 
 - Health check: http://localhost:8000/health
 - API pages: http://localhost:8000/docs
@@ -90,7 +103,23 @@ together (the backend then reaches the database inside Docker, so no ports are o
 
 ## Test accounts
 
-_TODO (Day 1): list the seeded staff, contractor and resident test accounts._
+Made by `python -m app.seed`. All website accounts are already verified and use the password you put in
+`SEED_DEMO_PASSWORD` in `.env` (never written in the code or this README).
+
+| Login | Role | Sees |
+|---|---|---|
+| admin@fixflow.test | admin | Tickets, renovations, **Accounts** (add accounts, resend links, unlock) |
+| staff@fixflow.test | staff | Tickets and renovations |
+| plumbing@contractors.fixflow.test | contractor (Contoh Paip & Plumbing) | Only their company's jobs |
+| electrical@ / lift@ / cleaning@ / general@contractors.fixflow.test | contractor (one per panel company) | Only their company's jobs |
+
+- **New accounts:** the admin adds them on the Accounts page. The person gets an email link (in Mailpit) to verify
+  the email and choose their own password, so the admin never knows it. The link works once, for 48 hours.
+- **Lockout:** 5 wrong passwords lock the account for 15 minutes (the admin can unlock it).
+- **Residents** have no website login. They register in Telegram with `/start`, their unit number and a one-time
+  code. The seed writes the codes to `data/registration_codes.local.csv`, like the printed slips the office gives
+  to owners. That file is ignored by Git; only a keyed hash of each code is in the database.
+- All units, companies and accounts are invented (mock data).
 
 ## Assumptions, risks and limits
 

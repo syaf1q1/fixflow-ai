@@ -2,7 +2,8 @@
 
 ## 1. Unit and security tests (pytest)
 
-Run: `cd backend && pytest`
+Run: `cd backend && pytest -q`. The API tests (`test_auth_api.py`) use the Docker database and are skipped when it
+is not running; their test accounts are deleted afterwards.
 
 | Test | Requirement | Status |
 |---|---|---|
@@ -10,6 +11,15 @@ Run: `cd backend && pytest`
 | Emergency rules never lower urgency | FR-11 | Written (skeleton) |
 | Personal data masked before AI | FR-15 | Written (skeleton) |
 | Telegram webhook rejects a wrong secret token | NFR-06 | Written (skeleton) |
+| Passwords are hashed with bcrypt; password rules (12–64 characters, max 72 bytes) | NFR-02 | Passing |
+| 5 wrong passwords lock the account for 15 minutes, even for the right password | NFR-02 | Passing (unit + API) |
+| Unknown email and wrong password get the same answer | NFR-02 | Passing (API) |
+| Changed, foreign-key or expired login tokens are refused | FR-20 | Passing |
+| Login cookie is httpOnly and SameSite=Strict | FR-20 | Passing (API) |
+| Unverified account cannot log in; email link works once; short password refused | FR-20 | Passing (API) |
+| Contractor cannot open staff or admin routes; staff cannot open admin or contractor routes | NFR-01 | Passing (API) |
+| Registration codes: readable format, matched however typed, only a hash stored | FR-01 | Passing |
+| Mailer: no login for Mailpit; real SMTP uses STARTTLS before login; never logs in without TLS | FR-20 | Passing |
 | Resident cannot read another resident's complaint | NFR-01 | _TODO Day 5_ |
 | SQL injection text is stored as plain text | NFR-04 | _TODO Day 5_ |
 | Text over 2,000 characters is rejected | NFR-03 | _TODO Day 5_ |

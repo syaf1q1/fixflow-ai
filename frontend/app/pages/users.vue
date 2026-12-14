@@ -1,0 +1,123 @@
+<script setup lang="ts">
+// Admin: website accounts (FR-20). A new account gets an email link to verify and choose a password,
+// so the admin never knows anyone's password. The backend checks the admin role on every request.
+import type { Role } from '~/composables/useAuth'
+
+definePageMeta({ roles: ['admin'] })
+
+interface UserRow {
+  id: number
+  email: string
+  role: Role
+  company: string | null
+  email_verified: boolean
+  locked: boolean
+  created_at: string
+}
+interface Company { id: number, name: string, trade: string }
+
+const api = useApi()
+const users = ref<UserRow[]>([])
+const companies = ref<Company[]>([])
+const form = reactive({ email: '', role: 'staff' as Role, company_id: null as number | null })
+const message = ref('')
+const error = ref('')
+const busy = ref(false)
+
+async function load() {
+  try {
+    ;[users.value, companies.value] = await Promise.all([
+      api<UserRow[]>('/users'),
+      api<Company[]>('/users/companies'),
+    ])
+  } catch (e) {
+    error.value = errorMessage(e, 'Could not load the accounts.')
+  }
+}
+
+async function invite() {
+  message.value = ''
+  error.value = ''
+  busy.value = true
+  try {
+    const body = { email: form.email, role: form.role, company_id: form.role === 'contractor' ? form.company_id : null }
+    const created = await api<UserRow>('/users', { method: 'POST', body })
+    message.value = `Account created. A verification email was sent to ${created.email}.`
+    form.email = ''
+    form.company_id = null
+    await load()
+  } catch (e) {
+    error.value = errorMessage(e, 'Could not create the account. Check the email and role.')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function act(row: UserRow, action: 'resend' | 'unlock') {
+  message.value = ''
+  error.value = ''
+  try {
+    await api(`/users/${row.id}/${action}`, { method: 'POST' })
+    message.value = action === 'resend' ? `New link sent to ${row.email}.` : `${row.email} is unlocked.`
+    await load()
+  } catch (e) {
+    error.value = errorMessage(e, 'That did not work.')
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <section>
+    <h1>Accounts</h1>
+
+    <form class="card form invite" @submit.prevent="invite">
+      <h2>Add an account</h2>
+      <label>Email <input v-model="form.email" type="email" required maxlength="255"></label>
+      <label>Role
+        <select v-model="form.role">
+          <option value="staff">Staff (management office)</option>
+          <option value="contractor">Contractor (JMB panel company)</option>
+          <option value="admin">Admin</option>
+        </select>
+      </label>
+      <label v-if="form.role === 'contractor'">Company
+        <select v-model="form.company_id" required>
+          <option :value="null" disabled>Choose a panel company</option>
+          <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }} ({{ c.trade }})</option>
+        </select>
+      </label>
+      <p class="hint">They get an email link to verify their email and choose a password (valid 48 hours).
+        In development the email is in Mailpit: http://localhost:8025</p>
+      <button type="submit" :disabled="busy">Send invitation</button>
+    </form>
+
+    <p v-if="message" class="ok" role="status">{{ message }}</p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <table>
+      <thead>
+        <tr><th>Email</th><th>Role</th><th>Company</th><th>Email verified</th><th>Status</th><th /></tr>
+      </thead>
+      <tbody>
+        <tr v-for="u in users" :key="u.id">
+          <td>{{ u.email }}</td>
+          <td>{{ u.role }}</td>
+          <td>{{ u.company ?? '–' }}</td>
+          <td>{{ u.email_verified ? 'Yes' : 'Not yet' }}</td>
+          <td>{{ u.locked ? 'Locked' : 'Active' }}</td>
+          <td>
+            <button v-if="!u.email_verified" class="secondary" type="button" @click="act(u, 'resend')">Resend link</button>
+            <button v-if="u.locked" class="secondary" type="button" @click="act(u, 'unlock')">Unlock</button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</template>
+
+<style scoped>
+.invite { max-width: 480px; margin-bottom: 20px; }
+.invite h2 { margin: 0; font-size: 18px; }
+</style>

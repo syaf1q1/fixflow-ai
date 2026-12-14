@@ -5,6 +5,7 @@
 //   Buttons: Accept -> In progress -> Done (note + photo) -> POST /jobs/:id/status
 //   (Should have) enter a quote; above the limit it waits for JMB approval before work starts.
 //   Show unit/area and job note only: no resident names or phone numbers.
+definePageMeta({ roles: ['contractor'] })
 </script>
 
 <template>

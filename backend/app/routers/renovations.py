@@ -1,8 +1,15 @@
 """Private renovation applications from /renovate (FR-26, FR-27). Design: docs/WORKFLOWS.md, section 4.2."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
-router = APIRouter(prefix="/renovations", tags=["renovations"])
+from app.deps import require_roles
+
+# Every route in this file is for staff and admins only (checked on the server, NFR-01).
+router = APIRouter(
+    prefix="/renovations",
+    tags=["renovations"],
+    dependencies=[Depends(require_roles("staff", "admin"))],
+)
 
 
 @router.get("")

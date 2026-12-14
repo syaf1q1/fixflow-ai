@@ -8,6 +8,7 @@
 //   - Timeline from complaint_events
 // Show resident text with {{ }} only. Never use v-html with resident text.
 const route = useRoute()
+definePageMeta({ roles: ['staff', 'admin'] })
 </script>
 
 <template>

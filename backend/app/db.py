@@ -14,7 +14,8 @@ from app.config import load_settings
 
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(load_settings().database_url, pool_pre_ping=True)
+    # connect_timeout: fail after 5 seconds with a clear error instead of waiting forever if the database is down.
+    return create_engine(load_settings().database_url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
 
 
 def get_db() -> Iterator[Connection]:

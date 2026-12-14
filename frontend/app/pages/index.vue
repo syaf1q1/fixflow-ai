@@ -8,6 +8,7 @@
 //   - Order comes from the server (backend/app/sla.py queue_sort_key): emergency, overdue, due time
 //   - Refresh every 30 seconds with setInterval; clear it in onBeforeUnmount
 // Show resident text with {{ }} only (it escapes HTML). Never use v-html with resident text.
+definePageMeta({ roles: ['staff', 'admin'] })
 </script>
 
 <template>
