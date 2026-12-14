@@ -14,6 +14,7 @@ from app.audit import audit
 from app.bot.telegram_api import send_message
 from app.config import load_settings
 from app.db import get_engine
+from app.ratelimit import check_message, codes_blocked, record_wrong_code
 from app.renovation import check_renovation
 from app.security.codes import code_matches
 from app.sla import sla_due
@@ -114,8 +115,12 @@ MESSAGES = {
     ),
     "status_header": "Tiket anda / Your tickets (unit {unit}):",
     "too_many": (
-        "Terlalu banyak mesej. Sila cuba sebentar lagi.\n"
-        "Too many messages. Please try again in a moment."
+        "Terlalu banyak mesej. Sila tunggu satu minit dan cuba lagi.\n"
+        "Too many messages. Please wait one minute and try again."
+    ),
+    "too_many_codes": (
+        "Terlalu banyak kod salah. Sila cuba lagi selepas satu jam, atau hubungi pejabat pengurusan.\n"
+        "Too many wrong codes. Please try again after one hour, or contact the management office."
     ),
 }
 
@@ -389,9 +394,12 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
         parsed = parse_registration(message_text)
         if parsed is None:
             return MESSAGES["not_registered"]
+        if codes_blocked(telegram_user_id):
+            return MESSAGES["too_many_codes"]
         unit_no, code = parsed
         if register(conn, telegram_user_id, chat_id, unit_no, code):
             return MESSAGES["registered"].format(unit=unit_no)
+        record_wrong_code(telegram_user_id)
         return MESSAGES["wrong_code"]
 
     if message_text.startswith("/status"):
@@ -421,9 +429,19 @@ async def handle_update(update: dict[str, Any]) -> None:
     if not message or message.get("chat", {}).get("type") != "private" or "from" not in message:
         return
     chat_id = message["chat"]["id"]
+    telegram_user_id = message["from"]["id"]
+
+    # NFR-08: checked before anything touches the database.
+    decision = check_message(telegram_user_id)
+    if decision == "ignore":
+        return
+    if decision == "warn":
+        await send_message(chat_id, MESSAGES["too_many"])
+        return
+
     message_text = (message.get("text") or "").strip()
 
     # Database work first, in one transaction; the Telegram call happens after it is saved.
     with get_engine().begin() as conn:
-        reply = reply_for(conn, message["from"]["id"], chat_id, message_text)
+        reply = reply_for(conn, telegram_user_id, chat_id, message_text)
     await send_message(chat_id, reply)

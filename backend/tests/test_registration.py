@@ -5,6 +5,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.bot.handlers import MESSAGES, parse_registration, reply_for
 from app.db import get_engine
+from app.ratelimit import reset
 from app.security.codes import hash_code
 
 UNIT = "B-20-05"
@@ -32,6 +33,8 @@ def conn():
         pytest.skip("Database not running")
 
     def clean(c):
+        reset(USER_A)
+        reset(USER_B)
         c.execute(text("DELETE FROM residents WHERE telegram_user_id IN (:a, :b)"), {"a": USER_A, "b": USER_B})
         c.execute(text("DELETE FROM registration_codes WHERE code_hash = :h"), {"h": hash_code(CODE)})
 
