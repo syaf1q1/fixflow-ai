@@ -25,5 +25,14 @@ Include these hard cases:
 - Own-unit faults vs common-area faults vs ceiling leaks (must go to staff for inspection)
 - Vague complaints ("something wrong at my unit") and repeated complaints
 
-_TODO (Day 5): `run_eval.py` reads this file, runs the workflow, and prints the results table for docs/TESTING.md
-(type, urgency, route and location accuracy; every emergency caught; **no wrong auto-replies**)._
+## Run it
+
+From `backend`, with a working `OPENAI_API_KEY` (costs about US$0.01 for the 35 complaints):
+
+```
+python -m app.ai.evaluate
+python -m app.ai.evaluate --model gpt-4.1-mini --input-price 0.40 --output-price 1.60
+```
+
+It runs every complaint through the real workflow (no ticket is created, nothing is sent to Telegram), compares
+it with the correct answer, prints the table for docs/TESTING.md and saves `results/<model>.md` and `.json`.

@@ -25,8 +25,16 @@ def test_rule_question_with_rule_is_auto_reply():
 
 
 def test_own_unit_fault_with_rule_is_auto_reply():
-    final, _ = route("My kitchen tap is leaking", request_type="report_problem", location="own_unit")
+    final, _ = route("My kitchen tap is leaking", request_type="report_problem", location="own_unit",
+                     rule_ref="Rule 7.1")
     assert final == "auto_reply"
+
+
+@pytest.mark.parametrize("rule_ref", ["Rule 7.3", "Rule 9.1", None])
+def test_own_unit_fault_with_another_rule_goes_to_staff(rule_ref):
+    final, reasons = route("Something is wrong at my unit, please come and check", request_type="report_problem",
+                           location="own_unit", rule_ref=rule_ref)
+    assert final == "staff" and "auto_reply_blocked:own_unit_needs_owner_rule" in reasons
 
 
 def test_ai_failure_goes_to_staff():

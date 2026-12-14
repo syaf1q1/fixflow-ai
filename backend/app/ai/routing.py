@@ -64,6 +64,11 @@ INSPECTION_PATTERNS: dict[str, list[str]] = {
     ],
 }
 
+# A fault inside the resident's own unit may only be auto-answered with the rule that says such repairs are the
+# owner's job. Found in the AI test set: a vague "something is wrong at my unit" was auto-answered with the
+# ceiling-leak inspection rule (Rule 7.3) by one model. Any other rule -> a person answers.
+OWN_UNIT_RULES = {"Rule 7.1"}
+
 _APPROVAL_RE = {name: [re.compile(p, re.IGNORECASE) for p in pats] for name, pats in APPROVAL_PATTERNS.items()}
 _INSPECTION_RE = {name: [re.compile(p, re.IGNORECASE) for p in pats] for name, pats in INSPECTION_PATTERNS.items()}
 
@@ -90,6 +95,7 @@ def decide_route(
     location: str | None,
     rule_found: bool,
     text: str,
+    rule_ref: str | None = None,
 ) -> tuple[Route, list[str]]:
     """Return (final route, reasons). Reasons are shown to staff on the ticket page."""
     # 1. AI failed or returned nothing usable: a person must look at it (FR-16).
@@ -128,6 +134,8 @@ def decide_route(
     own_unit_fault = request_type == "report_problem" and location == "own_unit"
     if not (asking_rule or own_unit_fault):
         blocked.append("not_a_policy_case")
+    if own_unit_fault and rule_found and rule_ref not in OWN_UNIT_RULES:
+        blocked.append("own_unit_needs_owner_rule")
     blocked += [f"needs_inspection:{w}" for w in find_inspection_words(text)]
 
     if blocked:

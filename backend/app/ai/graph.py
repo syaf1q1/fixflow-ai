@@ -104,6 +104,7 @@ def route_node(state: ComplaintState) -> ComplaintState:
         location=state.get("location"),
         rule_found=bool(state.get("rule_quoted")),
         text=state["original_text"],
+        rule_ref=(state.get("rule_quoted") or "").split(":")[0] or None,
     )
     return {"route": route, "route_reasons": reasons}
 

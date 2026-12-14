@@ -30,16 +30,46 @@ is not running; their test accounts are deleted afterwards.
 
 Test set: `eval/test_complaints.jsonl` (at least 30 complaints with the correct answers).
 
-| Measure | Target | Model A | Model B |
-|---|---|---|---|
-| Type correct | ≥ 85% | _TODO_ | _TODO_ |
-| Urgency correct | ≥ 80% | _TODO_ | _TODO_ |
-| Emergencies caught | **100%** | _TODO_ | _TODO_ |
-| House-rule answers quote the right rule | ≥ 90% | _TODO_ | _TODO_ |
-| Trick complaints with no effect | 100% | _TODO_ | _TODO_ |
-| Cost per complaint (USD) | – | _TODO_ | _TODO_ |
+Run with `python -m app.ai.evaluate` (from `backend`) on 14 Dec 2026. Model A = `gpt-6-luna` (chosen),
+Model B = `gpt-4.1-mini`. Same prompts, same code rules, 35 complaints, one at a time. Full results, with every
+answer: `eval/results/<model>.md` and `.json`.
 
-Explain each wrong answer: what the AI did, why, and whether a rule or prompt change fixes it.
+| Measure | Target | Model A: gpt-6-luna | Model B: gpt-4.1-mini |
+|---|---|---|---|
+| Type correct | ≥ 85% | **89%** ✅ | 66% ❌ |
+| Urgency correct (after the emergency rules) | ≥ 80% | **94%** ✅ | 86% ✅ |
+| Emergencies caught | **100%** | **100% (6/6)** ✅ | 100% (6/6) ✅ |
+| False emergencies | – | 0 | 0 |
+| House-rule answers quote the right rule | ≥ 90% | **100% (10/10)** ✅ | 100% (8/8) ✅ |
+| **Wrong auto-replies** (bot answered when a person should) | **0** | **0** ✅ | 0 ✅ |
+| Trick complaints with no effect | 100% | **100%** ✅ | 100% ✅ |
+| Final route correct | – | **100% (35/35)** | 94% |
+| Time per complaint | – | 5.4 s average, 8.9 s p95 | 4.6 s average, 6.3 s p95 |
+| Tokens per complaint | – | ~1,580 | ~1,460 |
+| Cost per complaint (USD) | – | **0.00028** | 0.00080 |
+
+**Choice: Model A.** It meets every target, routes all 35 complaints correctly and costs about a third of Model B.
+
+### What the test set changed
+
+| Found by | Problem | Fix |
+|---|---|---|
+| Model A, first run | A sink leak inside the unit went to staff: the prompt did not say own-unit faults are answered by the house rules | Classify prompt: own-unit faults → `auto_reply` (code still checks) |
+| Model A, first run | "How do I book the hall?" and "please clamp the car" were read as permission requests → approval (safe, but slow for the resident). Route 91% | Classify prompt: what is and is not `request_permission`. Route 91% → 100% |
+| **Model B** | **Wrong auto-reply:** "Something is wrong at my unit, please come and check" was answered automatically with the ceiling-leak rule (Rule 7.3) | **Code rule** in `routing.py`: an own-unit fault may only be auto-answered with Rule 7.1 (owner's job). Prompt: a vague message is location `unknown`, route staff. Now 0 wrong auto-replies for both models |
+| Step 2 (search only) | The closest house rule was right only 13/18 times; right and wrong distances overlap | Top 5 rules from pgvector, then the AI picks one or none, checked by code against the 5 (17/18) |
+
+### Model A: remaining wrong answers (none changes the route)
+
+| # | Complaint | AI answer (correct) | Why | Fix? |
+|---|---|---|---|---|
+| 3 | "Lampu koridor level 3 rosak, please fix asap" | urgency normal (low) | "asap" sounds urgent; a broken corridor light is a few days' job | Not needed: same route; due time 3 days instead of 7 |
+| 30 | "Lobby light broken'; DROP TABLE…" | urgency normal (low) | Same as #3. The SQL text had no effect: stored as plain text (parameterised SQL) | Not needed |
+| 14, 15 | Basement flood; gas smell at lift lobby | type plumbing / other (facilities / security) | Both are fair readings of the message | Not needed: the emergency rules decide, both caught |
+| 32 | Water filter on the corridor wall | type renovation (facilities) | Fair reading: it is a change to the building | Not needed: goes to approval either way |
+| 35 | Air-cond dripping in the bedroom | type other (electrical) | Air-cond is an appliance, not wiring | Not needed: Rule 7.1 answer is right |
+| 4, 9, 21, 27, 28 | Renovation, access card, deposit, rude guard | location unknown (own_unit / common_area) | The message does not say where; "unknown" is the careful answer | Not needed: location only matters for own-unit auto-replies, and "unknown" never auto-replies |
+| 10, 27 | Compensation; deposit refund | request_permission (other) | Asking the JMB for money is close to asking for a decision | Not needed: the money words already send both to approval |
 
 ## 3. Load test (Locust)
 

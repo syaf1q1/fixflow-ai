@@ -14,11 +14,17 @@ Choose:
 - location:
   - common_area: lifts, corridors, lobby, car park, pool, gates, roof, pipes in common shafts
   - own_unit: inside the resident's own unit (taps, sinks, fittings, appliances, wiring inside the unit)
-  - unknown: not clear, or it could come from another unit or common property (for example a ceiling leak)
+  - unknown: not clear, or it could come from another unit or common property (for example a ceiling leak).
+    Also unknown when the message does not say WHAT is wrong ("something is wrong at my unit"): then choose
+    suggested_route staff, because someone must ask or check first.
 - request_type:
   - report_problem: something is broken or wrong
   - ask_rule: a question about condo rules or facilities
-  - request_permission: asking for permission, an exception, a booking or a decision from the management
+  - request_permission: asking the management to DECIDE something for this resident: special permission,
+    an exception to a rule, money (refund, compensation) or a dispute.
+    Not request_permission: asking HOW something works or how to book ("How do I book the hall?") is ask_rule;
+    asking staff to act on a problem ("please clamp the car", "please fix it") is report_problem;
+    asking whether something is allowed by the rules ("Can I keep a cat?") is ask_rule.
   - other
 - suggested_route:
   - auto_reply: a question about condo rules or facilities, OR a fault inside the resident's own unit.
