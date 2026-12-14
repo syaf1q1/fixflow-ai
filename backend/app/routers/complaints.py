@@ -333,9 +333,10 @@ def _close(complaint_id: int, user: CurrentUser, note: str | None) -> int:
 
 
 @router.post("/{complaint_id}/close")
-async def close(complaint_id: int, body: CloseIn, user: CurrentUser = Depends(staff_only)) -> SentOut:
-    """Close a ticket after checking the work. The bot tells the resident (with the note, if any)."""
-    note = (body.note or "").strip() or None
+async def close(complaint_id: int, body: CloseIn | None = None, user: CurrentUser = Depends(staff_only)) -> SentOut:
+    """Close a ticket after checking the work. The bot tells the resident (with the note, if any).
+    The body is optional: no body, or {"note": "..."}."""
+    note = ((body.note if body else None) or "").strip() or None
     chat_id = await run_in_threadpool(_close, complaint_id, user, note)
     ticket = ticket_no(complaint_id)
     message = MESSAGES["closed"].format(ticket=ticket) + (f"\n\n{note}" if note else "")

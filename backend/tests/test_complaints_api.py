@@ -178,11 +178,18 @@ def test_staff_message_and_close(api):
     response = client.post(f"/complaints/{complaint_id}/close", json={"note": "Thank you."})
     assert response.status_code == 200 and response.json()["status"] == "closed"
     assert sent[-1][1] == MESSAGES["closed"].format(ticket=ticket_no(complaint_id)) + "\n\nThank you."
-    assert client.post(f"/complaints/{complaint_id}/close", json={}).status_code == 409
+    assert client.post(f"/complaints/{complaint_id}/close").status_code == 409  # already closed (no body is fine)
     assert client.post(f"/complaints/{complaint_id}/message", json={"text": "hi"}).status_code == 409
     events = client.get(f"/complaints/{complaint_id}").json()["timeline"]
     assert [e["event"] for e in events] == ["staff_reply", "closed"]
     assert events[0]["by"] == "staff" + DOMAIN
+
+
+def test_close_without_a_body_or_note(api):
+    client, add, sent, _ = api
+    complaint_id = add("Corridor light")
+    assert client.post(f"/complaints/{complaint_id}/close").status_code == 200
+    assert sent[-1][1] == MESSAGES["closed"].format(ticket=ticket_no(complaint_id))
 
 
 def test_waiting_approval_cannot_be_closed_or_messaged(api):
