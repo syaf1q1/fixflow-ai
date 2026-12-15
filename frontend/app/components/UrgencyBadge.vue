@@ -4,7 +4,7 @@ defineProps<{ level: Urgency | null }>()
 
 <template>
   <span class="chip urgency" :class="level && 'u-' + level">
-    <FlowIcon v-if="level" :name="level === 'low' ? 'down' : level" />
+    <FlowIcon v-if="level" :name="level === 'low' ? 'down' : level === 'emergency' ? 'siren' : level" />
     {{ level ?? 'Not sorted' }}
   </span>
 </template>

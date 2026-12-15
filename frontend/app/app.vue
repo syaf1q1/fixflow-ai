@@ -28,13 +28,13 @@ watch(() => route.fullPath, () => hideProfile())
       <NuxtLink :to="homeFor(user.role)" aria-label="FixFlow home"><FlowBrand /></NuxtLink>
       <nav aria-label="Main navigation">
         <template v-if="isStaff">
-          <NuxtLink to="/" :class="{ current: route.path.startsWith('/complaints/') }"><FlowIcon name="ticket" />Tickets</NuxtLink>
-          <NuxtLink to="/renovations"><FlowIcon name="hammer" />Renovations</NuxtLink>
+          <NuxtLink to="/" :class="{ current: route.path.startsWith('/complaints/') }"><FlowIcon name="tag" />Tickets</NuxtLink>
+          <NuxtLink to="/renovations"><FlowIcon name="helmet" />Renovations</NuxtLink>
         </template>
         <NuxtLink v-if="user.role === 'contractor'" to="/jobs"><FlowIcon name="briefcase" />My jobs</NuxtLink>
         <template v-if="user.role === 'admin'">
-          <NuxtLink to="/users"><FlowIcon name="users" />Accounts</NuxtLink>
-          <NuxtLink to="/audit"><FlowIcon name="history" />Audit log</NuxtLink>
+          <NuxtLink to="/users"><FlowIcon name="account" />Accounts</NuxtLink>
+          <NuxtLink to="/audit"><FlowIcon name="security" />Audit log</NuxtLink>
         </template>
       </nav>
       <div class="tools">
@@ -42,21 +42,22 @@ watch(() => route.fullPath, () => hideProfile())
         <details ref="profile" @keydown.esc="hideProfile()">
           <summary aria-label="Account menu">
             <span class="avatar">{{ account.slice(0, 2).toUpperCase() }}</span>
-            <span class="identity"><strong>{{ account }}</strong><small>{{ roles[user.role] }}</small></span>
+            <span class="identity"><strong>{{ account }}</strong></span>
             <FlowIcon name="down" />
           </summary>
           <div class="account-menu card">
             <strong>{{ user.email }}</strong>
-            <p class="hint">{{ roles[user.role] }} · Residensi </p>
+            <p class="hint">{{ roles[user.role] }} · Residensi</p>
             <button type="button" class="secondary" @click="logout"><FlowIcon name="logout" />Log out</button>
           </div>
         </details>
       </div>
     </div>
   </header>
+  <PropertyBanner v-if="!authPage && user && !route.path.startsWith('/complaints/')" />
   <main :class="{ 'auth-page': authPage }">
     <div :class="authPage ? 'auth-panel' : 'wrap workspace'">
-      <PropertyBanner v-if="authPage || (user && !route.path.startsWith('/complaints/'))" :welcome="authPage" />
+      <PropertyBanner v-if="authPage" welcome />
       <NuxtPage />
     </div>
   </main>

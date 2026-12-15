@@ -54,17 +54,17 @@ async function logComplaint() {
 }
 
 const metrics: { key: keyof Summary, label: string, icon: string }[] = [
-  { key: 'open', label: 'Open tickets', icon: 'ticket' },
-  { key: 'emergency', label: 'Emergency', icon: 'emergency' },
+  { key: 'open', label: 'Open tickets', icon: 'layers' },
+  { key: 'emergency', label: 'Emergency', icon: 'siren' },
   { key: 'waiting_approval', label: 'Needs approval', icon: 'clipboard' },
   { key: 'overdue', label: 'Overdue', icon: 'clock' },
-  { key: 'auto_replied_today', label: 'Auto-replied today', icon: 'spark' },
+  { key: 'auto_replied_today', label: 'Auto-replied today', icon: 'send' },
 ]
 const types = ['plumbing', 'electrical', 'lift', 'security', 'cleanliness', 'facilities', 'noise', 'renovation', 'other']
 const showFilters = ref(false)
 const extra = ref<'overdue' | 'today' | ''>('')
-const filterCount = computed(() => [filters.type, filters.urgency, filters.status, extra.value].filter(Boolean).length)
-const hasFilters = computed(() => filterCount.value || filters.q || filters.block)
+const filterCount = computed(() => [filters.type, filters.urgency, filters.status, filters.block, extra.value, tab.value !== 'active'].filter(Boolean).length)
+const hasFilters = computed(() => Boolean(filterCount.value || filters.q))
 const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' })
 // The API returns up to 200 rows in SLA order. Only the two date shortcuts are local.
 const results = computed(() => {
@@ -72,14 +72,35 @@ const results = computed(() => {
   if (extra.value === 'today') return rows.value.filter(row => day.format(new Date(row.created_at)) === day.format(now.value))
   return rows.value
 })
-const page = ref(1)
-const pageSize = 5
-const pages = computed(() => Math.max(1, Math.ceil(results.value.length / pageSize)))
-const offset = computed(() => (page.value - 1) * pageSize)
-const visibleRows = computed(() => results.value.slice(offset.value, offset.value + pageSize))
-const pageNumbers = computed(() => {
-  const start = Math.max(1, Math.min(page.value - 1, pages.value - 2))
-  return Array.from({ length: Math.min(3, pages.value) }, (_, i) => start + i)
+
+// Never change workflow status here. Within each column keep the API's emergency and due-time order.
+const columns = [
+  { key: 'open', title: 'Open', color: '#084bf1' },
+  { key: 'progress', title: 'In progress', color: '#2268ee' },
+  { key: 'approval', title: 'Needs approval', color: '#7439ed' },
+] as const
+type Column = typeof columns[number]['key']
+const expanded = ref<Column | null>(null)
+
+function columnFor(status: string): Column {
+  if (status === 'waiting_approval') return 'approval'
+  if (['assigned', 'in_progress', 'done', 'approved'].includes(status)) return 'progress'
+  return 'open'
+}
+
+const groups = computed(() => columns
+  .filter(column => !expanded.value || column.key === expanded.value)
+  .map(column => ({ ...column, rows: results.value.filter(row => columnFor(row.status) === column.key) })))
+
+// A number search can include closed or joined tickets, regardless of the selected list.
+const listTitle = computed(() => {
+  if (filters.q.trim()) return 'Search results'
+  if (extra.value === 'overdue') return 'Overdue'
+  if (extra.value === 'today') return 'Auto-replied today'
+  if (filters.status) return STATUS_LABELS[filters.status] ?? filters.status
+  if (filters.urgency === 'emergency') return 'Emergency'
+  if (tab.value !== 'active') return TABS.find(item => item.value === tab.value)?.label
+  return ''
 })
 
 let searchTimer: ReturnType<typeof setTimeout>
@@ -103,7 +124,6 @@ async function load() {
     summary.value = totals
     error.value = ''
     updatedAt.value = now.value = Date.now()
-    page.value = Math.min(page.value, pages.value)
   } catch (e) {
     if (request === requestNumber) error.value = errorMessage(e, 'Could not load the tickets. Please try again.')
   } finally {
@@ -111,14 +131,17 @@ async function load() {
   }
 }
 
-function search() {
-  page.value = 1
-  load()
-}
-
-function queueSearch() {
+function search(delay = 0) {
+  // Invalidate the previous request before the debounce so old rows never appear under a new heading.
+  requestNumber++
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(search, 350)
+  expanded.value = null
+  rows.value = []
+  updatedAt.value = null
+  error.value = ''
+  loading.value = true
+  if (delay) searchTimer = setTimeout(load, delay)
+  else load()
 }
 
 function resetFilters() {
@@ -126,10 +149,16 @@ function resetFilters() {
   extra.value = ''
 }
 
+function clearFilters() {
+  resetFilters()
+  tab.value = 'active'
+  search()
+}
+
 function showTab(value: Tab) {
   tab.value = value
   filters.urgency = ''
-  if (filters.status === 'waiting_approval' && value !== 'approval') filters.status = ''
+  filters.status = ''
   extra.value = ''
   search()
 }
@@ -158,27 +187,30 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section>
-    <div class="paper metrics" aria-label="Ticket summary">
+  <section class="board">
+    <div class="metrics" aria-label="Ticket summary">
       <button v-for="metric in metrics" :key="metric.key" :class="'tone-' + metric.key" @click="shortcut(metric.key)">
-        <span class="symbol"><FlowIcon :name="metric.icon" /></span>
-        <span><strong>{{ summary?.[metric.key] ?? '–' }}</strong>{{ metric.label }}</span>
+        <span>
+          <FlowIcon :name="metric.icon" />
+          <strong>{{ summary?.[metric.key] ?? '–' }}</strong>
+          <span>{{ metric.label }}</span>
+        </span>
       </button>
     </div>
 
-    <div class="paper queue">
-      <div class="paper-head">
-        <h1>Ticket queue</h1>
-        <form class="input-icon" role="search" @submit.prevent="search">
-          <input v-model="filters.q" type="search" maxlength="100" placeholder="Search tickets" aria-label="Search by ticket or words" @input="queueSearch">
-          <button class="icon-button" aria-label="Search"><FlowIcon name="search" /></button>
-        </form>
-        <button class="secondary filter-button" :aria-expanded="showFilters" aria-controls="ticket-filters" @click="showFilters = !showFilters">
-          <FlowIcon name="filter" />Filters{{ filterCount ? ' (' + filterCount + ')' : '' }}
-        </button>
-        <button class="add" @click="logDialog?.showModal()"><FlowIcon name="plus" />Log complaint</button>
-      </div>
+    <div class="toolbar">
+      <h1>Ticket board</h1>
+      <form role="search" @submit.prevent="search()">
+        <input v-model="filters.q" type="search" maxlength="100" placeholder="Search tickets..." aria-label="Search by ticket or words" @input="search(350)">
+        <button class="icon-button" aria-label="Search"><FlowIcon name="search" /></button>
+      </form>
+      <button class="secondary filter-button" :aria-expanded="showFilters" aria-controls="ticket-filters" @click="showFilters = !showFilters">
+        <FlowIcon name="filter" />Filters{{ filterCount ? ' (' + filterCount + ')' : '' }}
+      </button>
+      <button class="add" @click="logDialog?.showModal()"><FlowIcon name="plus" />Log complaint</button>
+    </div>
 
+    <div v-show="showFilters" id="ticket-filters" class="paper">
       <nav class="tabs" aria-label="Ticket lists">
         <button v-for="item in TABS" :key="item.value" :class="{ active: tab === item.value }"
                 :aria-pressed="tab === item.value" @click="showTab(item.value)">
@@ -186,105 +218,70 @@ onBeforeUnmount(() => {
           <span v-if="summary && item.value === 'active'" class="count">{{ summary.open }}</span>
           <span v-if="summary && item.value === 'approval'" class="count" title="Waiting for a decision">{{ summary.waiting_approval }}</span>
         </button>
-        <label class="block-filter">
-          <FlowIcon name="building" />
-          <select v-model="filters.block" aria-label="Block" @change="search">
+      </nav>
+      <div class="filters">
+        <label class="field">Block
+          <select v-model="filters.block" aria-label="Block" @change="search()">
             <option value="">All blocks</option><option value="A">Block A</option><option value="B">Block B</option>
           </select>
         </label>
-      </nav>
-      <div v-show="showFilters" id="ticket-filters" class="filters">
         <label class="field">Urgency
-          <select v-model="filters.urgency" @change="search">
+          <select v-model="filters.urgency" @change="search()">
             <option value="">Any urgency</option><option value="emergency">Emergency</option>
             <option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option>
           </select>
         </label>
         <label class="field">Type
-          <select v-model="filters.type" @change="search">
+          <select v-model="filters.type" @change="search()">
             <option value="">Any type</option>
             <option v-for="type in types" :key="type" :value="type">{{ type.charAt(0).toUpperCase() + type.slice(1) }}</option>
           </select>
         </label>
         <label class="field">Status
-          <select v-model="filters.status" @change="search">
+          <select v-model="filters.status" @change="search()">
             <option value="">Any status</option>
             <option v-for="(label, value) in STATUS_LABELS" :key="value" :value="value">{{ label }}</option>
           </select>
         </label>
-        <button class="secondary" @click="resetFilters(); search()">Clear filters</button>
+        <button class="secondary" @click="clearFilters">Clear filters</button>
       </div>
-      <div v-if="extra || (!showFilters && hasFilters)" class="applied">
-        <span v-if="extra">{{ extra === 'overdue' ? 'Overdue' : 'Received today' }}</span>
-        <template v-if="!showFilters">
-          <span v-if="filters.urgency" class="capitalize">{{ filters.urgency }}</span>
-          <span v-if="filters.type" class="capitalize">{{ filters.type }}</span>
-          <span v-if="filters.status">{{ STATUS_LABELS[filters.status] }}</span>
-        </template>
-        <button class="secondary" @click="resetFilters(); search()"><FlowIcon name="x" />Clear filters</button>
-      </div>
-      <p v-if="error" role="alert" class="error">{{ error }}</p>
-      <table v-if="visibleRows.length" aria-label="Complaints" :aria-busy="loading">
-        <thead>
-          <tr><th>Issue</th><th>Location</th><th>Urgency</th><th>Status</th><th>Due in</th><th /></tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in visibleRows" :key="row.id"
-              :class="{ emergency: row.urgency === 'emergency', late: row.overdue }">
-            <td>
-              <NuxtLink :to="'/complaints/' + row.id" class="issue">
-                <span class="symbol"><FlowIcon :name="row.type === 'renovation' ? 'hammer' : row.type || 'ticket'" /></span>
-                <span>
-                  <strong>{{ row.preview || row.ticket }}</strong>
-                  <span class="sub">
-                    {{ row.ticket }} · {{ ageText(row.created_at, now) }} ago
-                    <span v-if="row.reports > 1"><FlowIcon name="users" /> {{ row.reports }} reports</span>
-                    <span v-if="row.has_photo" aria-label="Has photo" title="Has photo"><FlowIcon name="photo" /></span>
-                  </span>
-                  <span class="sub">
-                    <span class="capitalize">{{ row.type ?? 'Not sorted' }}</span>
-                    <span v-if="row.route">· {{ ROUTE_LABELS[row.route] ?? row.route }}</span>
-                    <span v-if="row.source !== 'telegram'">· {{ SOURCE_LABELS[row.source] ?? row.source }}</span>
-                  </span>
-                </span>
-              </NuxtLink>
-            </td>
-            <td class="location">
-              {{ row.block ? 'Block ' + row.block : 'No unit' }}
-              <span class="sub">{{ [row.unit, row.location && (LOCATION_LABELS[row.location] ?? row.location)].filter(Boolean).join(' · ') }}</span>
-            </td>
-            <td><UrgencyBadge :level="row.urgency" /></td>
-            <td>
-              <span class="state" :class="'s-' + row.status">{{ STATUS_LABELS[row.status] ?? row.status }}</span>
-              <span v-if="row.company" class="sub">{{ row.company }}</span>
-            </td>
-            <td class="due" :class="{ overdue: row.overdue }" :title="malaysiaTime(row.due_at)">{{ dueText(row.due_at, row.overdue, now) }}</td>
-            <td><FlowIcon name="right" /></td>
-          </tr>
-        </tbody>
-      </table>
-      <div v-else class="empty" role="status">
-        <FlowIcon name="ticket" />
-        <h2>{{ loading ? 'Loading tickets…' : error ? 'Tickets unavailable' : 'No tickets here' }}</h2>
-        <button v-if="error" class="secondary" @click="load">Try again</button>
-        <p v-else-if="!loading && hasFilters">Try another search or clear the filters.</p>
-      </div>
-      <footer class="page-head note">
-        <div aria-live="polite">
-          <span v-if="results.length">{{ offset + 1 }}–{{ offset + visibleRows.length }} of </span>{{ results.length }} tickets
-          <span v-if="rows.length === 200"> · Latest 200 results</span>
-        </div>
-        <span class="refresh">Refreshes every {{ REFRESH_SECONDS }}s
-          <template v-if="loading"> · Updating…</template>
-          <template v-else-if="updatedAt"> · Updated {{ new Date(updatedAt).toLocaleTimeString('en-MY', { timeZone: 'Asia/Kuala_Lumpur' }) }}</template>
-        </span>
-        <nav v-if="pages > 1" class="buttons" aria-label="Ticket pages">
-          <button class="secondary" :disabled="page <= 1" aria-label="Previous page" @click="page--"><FlowIcon name="left" /></button>
-          <button v-for="n in pageNumbers" :key="n" :class="{ secondary: n !== page }" :aria-current="n === page ? 'page' : undefined" @click="page = n">{{ n }}</button>
-          <button class="secondary" :disabled="page >= pages" aria-label="Next page" @click="page++"><FlowIcon name="right" /></button>
-        </nav>
-      </footer>
     </div>
+    <div v-if="(!showFilters && hasFilters) || expanded" class="applied">
+      <template v-if="!showFilters">
+        <span v-if="filters.block">Block {{ filters.block }}</span>
+        <span v-if="filters.urgency" class="capitalize">{{ filters.urgency }}</span>
+        <span v-if="filters.type" class="capitalize">{{ filters.type }}</span>
+        <span v-if="filters.status">{{ STATUS_LABELS[filters.status] }}</span>
+        <span v-if="extra">{{ extra === 'overdue' ? 'Overdue' : 'Received today' }}</span>
+        <button v-if="hasFilters" class="secondary" @click="clearFilters"><FlowIcon name="x" />Clear filters</button>
+      </template>
+      <button v-if="expanded" class="secondary" @click="expanded = null"><FlowIcon name="layers" />Show all columns</button>
+    </div>
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <div v-if="!updatedAt && loading" class="card empty" role="status">Loading tickets…</div>
+    <div v-else-if="!results.length && (error || hasFilters)" class="card empty" role="status">
+      <FlowIcon name="ticket" />
+      <h2>{{ error ? 'Tickets unavailable' : 'No matching tickets' }}</h2>
+      <button v-if="error" class="secondary" @click="load">Try again</button>
+      <p v-else>Try another search or clear the filters.</p>
+    </div>
+    <TicketColumn v-else-if="listTitle" :title="listTitle"
+                  :rows="results" :now="now" expanded :can-expand="false" />
+    <div v-else class="columns" :class="{ focused: expanded }" :aria-busy="loading">
+      <TicketColumn v-for="column in groups" :key="column.key" :title="column.title"
+                    :rows="column.rows" :now="now" :style="{ '--dot': column.color }"
+                    :expanded="!!expanded" can-expand @toggle="expanded = expanded ? null : column.key" />
+    </div>
+    <footer class="page-head note">
+      <span v-if="updatedAt" aria-live="polite">
+        {{ expanded ? groups[0]?.rows.length : results.length }} tickets
+        <template v-if="rows.length === 200"> · Latest 200 results</template>
+      </span>
+      <span>Refreshes every {{ REFRESH_SECONDS }}s
+        <template v-if="loading"> · Updating…</template>
+        <template v-else-if="updatedAt"> · Updated {{ new Date(updatedAt).toLocaleTimeString('en-MY', { timeZone: 'Asia/Kuala_Lumpur' }) }}</template>
+      </span>
+    </footer>
 
     <dialog ref="logDialog" aria-labelledby="log-title" @cancel="logging && $event.preventDefault()">
       <div class="page-head">
@@ -316,117 +313,110 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.metrics { display: grid; grid-template-columns: 1fr .97fr 1.08fr .87fr 1.14fr; padding: 19px 0; }
+.metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.13fr .92fr 1.23fr;
+  align-items: center;
+  padding: 10px 0;
+  border: 1px solid #dbe8fc;
+  background: white;
+  border-radius: 16px;
+  box-shadow: 0 2px 5px #225ab00a, 0 5px 15px #1949860c;
+}
 .metrics button {
-  gap: 12px; text-align: left; background: none; color: var(--muted); border: 0; border-radius: 0;
-  justify-content: start; padding: 0 6px 0 min(2vw, 30px); font-size: 13px; font-weight: 450;
+  --tone: #113c72;
+  min-width: 0;
+  color: var(--ink);
+  position: relative;
+  padding: 0 clamp(6px, 1.1vw, 20px);
+  background: none;
+  font-weight: 550;
+  font-size: clamp(13px, 1.13vw, 17px);
 }
-.metrics button + button { border-left: 1px solid var(--line); }
-.metrics .symbol { --tone: inherit; }
-.metrics button:first-child { --tone: var(--teal); }
-.metrics strong { display: block; color: var(--ink); font-size: 28px; letter-spacing: -.03em; font-weight: 650; line-height: 1.2; margin-bottom: 3px; }
+.metrics button + button::before {
+  content: '';
+  position: absolute;
+  height: 75%;
+  left: 0;
+  width: 1px;
+  background: #c4d2e6;
+}
+.metrics button > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: clamp(7px, .74vw, 12px);
+  padding: 9px 4px;
+  border-radius: 12px;
+}
 .metrics button:hover:not(:disabled) { background: none; }
-.metrics button:hover strong { color: var(--tone); }
-.metrics button:focus-visible { outline-offset: -3px; }
-.paper-head { padding-bottom: 6px; }
-.input-icon { width: clamp(170px,22vw,290px); }
-.input-icon button { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); background: transparent; }
-.block-filter { display: flex; align-items: center; gap: 4px; margin-left: auto; color: var(--muted); }
-.block-filter select { border: none; padding-inline: 4px; font-weight: 500; background: var(--panel); }
-.filters, .applied { align-items: end; padding-block: 14px; border-bottom: 1px solid var(--line); }
-.filters label { flex: 1 1 150px; }
-.applied { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 14px; color: var(--teal); padding: 9px var(--space); }
-.applied button { padding: 3px 9px; min-height: 32px; font-size: 13px; margin-left: auto; }
-table { table-layout: fixed; }
-th:first-child { width: 38%; }
-th:nth-child(2) { width: 16%; }
-th:nth-child(3) { width: 15%; }
-th:nth-child(4) { width: 17%; }
-th:nth-child(5) { width: 10%; }
-td:last-child { color: var(--muted); padding-left: 0; }
-tbody tr { position: relative; }
-tbody tr:hover { background: var(--soft); }
-.emergency { background: color-mix(in srgb, var(--red) 4%, var(--panel)); }
-.emergency:hover { background: color-mix(in srgb, var(--red) 8%, var(--panel)); }
-.late td:first-child { box-shadow: inset 3px 0 var(--red); }
-.issue { display: flex; align-items: center; gap: 13px; color: var(--ink); text-decoration: none; }
-.issue::after { content: ''; position: absolute; inset: 0; }
-.issue strong { display: block; font-size: 14.5px; font-weight: 600; line-height: 1.35; }
-.issue .symbol { color: var(--muted); background: var(--bg); width: 37px; height: 37px; }
-.issue .symbol .icon { width: 20px; height: 20px; }
-.emergency .symbol { color: var(--red); background: color-mix(in srgb, var(--red) 11%, var(--panel)); }
-.sub { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 12.5px; color: var(--muted); font-weight: 400; margin-top: 3px; line-height: 1.35; }
-.sub .icon { width: 14px; height: 14px; }
-.state { display: inline-flex; align-items: center; gap: 7px; }
-.state::before { content: ''; width: 7px; height: 7px; background: var(--tone,var(--teal)); border-radius: 50%; flex: none; }
-.emergency .due { color: var(--red); font-weight: 600; }
-.due { white-space: nowrap; font-size: 13px; }
-footer { border-top: 1px solid var(--line); padding: 14px var(--space); }
-footer .buttons { gap: 6px; }
-footer button { padding: 0; min-height: 32px; width: 32px; border-radius: 7px; }
+.metrics button:hover > span { background: var(--tint); }
+.metrics strong { font-size: clamp(24px, 2.25vw, 34px); line-height: 1.1; color: var(--tone); font-weight: 800; letter-spacing: -.025em; }
+.metrics .icon { color: var(--tone); width: clamp(23px,2.2vw,34px); height: auto; }
+.metrics .tone-open { --tone: var(--accent); }
+.metrics .tone-emergency { --tone: var(--red); color: var(--red); }
+.metrics .tone-emergency > span { background: #ffedf0; }
+.metrics .tone-emergency:hover > span { background: #ffdee3; }
+.metrics .tone-overdue { --tone: #c44700; }
+.toolbar { display: flex; align-items: center; gap: clamp(10px, 1.1vw, 18px); padding: 3px 0; }
+.toolbar h1 { margin-right: auto; letter-spacing: -.04em; font-size: clamp(28px,2.4vw,38px); font-weight: 780; }
+.toolbar form { width: min(30vw, 460px); position: relative; }
+.toolbar input, .toolbar button:not(.icon-button) {
+  min-height: clamp(44px, 3.45vw, 52px);
+  font-size: clamp(15px, 1.14vw, 18px);
+  border-radius: 12px;
+}
+.toolbar input { width: 100%; padding-left: 48px; }
+.toolbar .icon { width: 22px; height: 22px; }
+.toolbar .icon-button { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); background: transparent; }
+.toolbar button:not(.icon-button) { padding-inline: clamp(14px, 1.6vw, 25px); gap: 9px; }
+.filters { align-items: end; }
+.filters label { flex: 1 1 135px; }
+.applied { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 14px; color: var(--blue); }
+.applied button { padding: 5px 10px; min-height: 34px; font-size: 13px; }
+.columns { display: grid; align-items: start; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(12px, 1.1vw, 18px); }
+.columns.focused { grid-template-columns: minmax(0,1fr); }
 dialog .buttons { justify-content: end; }
-@media (max-width: 1010px) {
-  .metrics button { gap: 8px; padding-left: 12px; font-size: 12px; }
-  .metrics .symbol { width: 35px; height: 35px; }
-  th:first-child { width: 34%; }
-  th:nth-child(3) { width: 17%; }
-  th:nth-child(4) { width: 18%; }
-  th:nth-child(5) { width: 11%; }
-  .issue { gap: 8px; }
-  .tabs { column-gap: 16px; }
+@media (max-width: 1080px) {
+  .metrics button > span { flex-wrap: wrap; gap: 3px 8px; }
+  .metrics button > span > span { flex-basis: 100%; }
+  .metrics button { font-size: 13px; }
+  .metrics { padding: 6px 0; }
 }
-@media (max-width: 865px) {
-  .issue .symbol, .tabs .count, .block-filter .icon { display: none; }
-  .metrics button { position: relative; }
-  .metrics .symbol { position: absolute; top: 1px; right: 10px; width: 28px; height: 28px; border-radius: 8px; }
-  .metrics .icon { width: 16px; height: 16px; }
-  .metrics strong { font-size: 24px; }
-  .paper-head button:not(.icon-button) { padding-inline: 11px; }
-  .queue td { font-size: 13px; }
-  .issue strong { font-size: 14px; }
-  .urgency { padding: 4px 6px; font-size: 11.5px; }
+@media (max-width: 890px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+  .toolbar h1 { font-size: 25px; }
+  .toolbar button:not(.icon-button) { padding-inline: 12px; font-size: 14px; }
+  .toolbar form { width: 27vw; }
 }
-@media (max-width: 750px) {
-  .metrics { grid-template-columns: repeat(6,minmax(0,1fr)); padding: 14px 0; row-gap: 16px; }
-  .metrics button { grid-column: span 2; padding-inline: 10px 2px; }
+@media (max-width: 710px) {
+  .toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px 9px; padding: 0; }
+  .toolbar form { width: 100%; }
+  .toolbar .add { grid-column: 2; grid-row: 1; }
+  .metrics { grid-template-columns: repeat(6, minmax(0,1fr)); row-gap: 4px; }
+  .metrics button { grid-column: span 2; padding-inline: 3px; }
   .metrics button:nth-child(n+4) { grid-column: span 3; }
-  .metrics button:nth-child(4) { border-left: none; }
-  .paper-head { display: grid; grid-template-columns: minmax(0,1fr) auto; padding-bottom: 14px; }
-  .input-icon { width: 100%; }
-  .paper-head .add { grid-column: 2; grid-row: 1; }
-  .paper-head h1 { font-size: 19px; }
-  .tabs { gap: 6px; }
-  .block-filter { margin-left: 0; }
-  .block-filter select { font-size: 13px; }
-  thead { display: none; }
-  table, tbody { display: block; }
-  tbody tr { display: grid; grid-template-columns: auto 1fr auto; align-items: center; padding: 16px var(--space); gap: 10px; border-bottom: 1px solid var(--line); }
-  tbody tr:last-child { border: none; }
-  .late td:first-child { box-shadow: none; }
-  .late { box-shadow: inset 3px 0 var(--red); }
-  tbody tr td { padding: 0; border: none; }
-  td:first-child { grid-column: 1/3; }
-  td:last-child { grid-area: 1/3; text-align: right; }
-  .issue .symbol { display: grid; }
-  .location { grid-column: 1/-1; display: flex; align-items: center; gap: 6px; }
-  .location .sub { margin: 0; }
-  .due { text-align: right; }
-  .refresh { order: 3; flex-basis: 100%; }
+  .metrics button:nth-child(4)::before { display: none; }
+  .metrics button > span { padding: 6px 1px; gap: 3px 6px; }
+  .metrics button > span > span { flex-basis: auto; }
+  #ticket-filters .tabs { padding-top: 14px; }
 }
-@media (max-width: 435px) {
-  .paper-head { gap: 9px 6px; }
-  .paper-head button:not(.icon-button) { padding-inline: 8px; gap: 4px; font-size: 12px; }
-  .paper-head h1 { font-size: 17px; }
-  .input-icon input { font-size: 13px; padding-left: 31px; padding-right: 3px; }
-  .input-icon button { width: 30px; }
-  .metrics .symbol { width: 23px; height: 23px; border-radius: 6px; }
-  .metrics button { font-size: 11.5px; }
+@media (max-width: 520px) {
+  .metrics button { font-size: 12px; }
+  .metrics button > span > span { flex-basis: 100%; }
   .metrics strong { font-size: 22px; }
-  .issue .symbol { display: none; }
-  .queue tr { gap: 8px; }
-  .due { font-size: 12px; }
+  .metrics .icon { width: 20px; }
+  .toolbar h1 { font-size: clamp(18px,5.6vw,25px); }
+  .toolbar .icon { width: 18px; height: 18px; }
+  .toolbar .icon-button { left: 0; width: 34px; }
+  .toolbar input { padding-left: 33px; font-size: 14px; }
+  .toolbar button:not(.icon-button) { padding-inline: 9px; gap: 6px; font-size: 13px; }
+  .toolbar .add { white-space: nowrap; }
 }
-@media (pointer: coarse) {
-  footer button { min-height: 44px; width: 44px; }
+@media (max-width: 380px) {
+  .metrics button { font-size: 11px; }
+  .toolbar button:not(.icon-button) { padding-inline: 7px; font-size: 12px; }
+  .toolbar input { padding-right: 3px; font-size: 13px; }
 }
 </style>

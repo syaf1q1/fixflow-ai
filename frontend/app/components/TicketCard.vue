@@ -1,0 +1,86 @@
+<script setup lang="ts">
+const props = defineProps<{ row: TicketRow, now: number, showPhotos: boolean }>()
+const photoFailed = ref(false)
+const apiBase = String(useRuntimeConfig().public.apiBase).replace(/\/$/, '')
+
+const location = computed(() => {
+  const { unit, block, location } = props.row
+  const area = location ? LOCATION_LABELS[location] ?? location : ''
+  return [block ? 'Block ' + block : '', unit, area].filter(Boolean).join(' · ') || 'Location not given'
+})
+const status = computed(() => STATUS_LABELS[props.row.status] ?? props.row.status)
+</script>
+
+<template>
+  <NuxtLink class="issue" :to="'/complaints/' + row.id">
+    <div class="reference">
+      <strong>{{ row.ticket }}</strong>
+      <UrgencyBadge :level="row.urgency" />
+      <small :title="malaysiaTime(row.created_at)">{{ ageText(row.created_at, now) }} ago</small>
+    </div>
+    <h3>{{ row.preview || row.ticket }}</h3>
+    <div class="where">
+      <span><FlowIcon name="pin" />{{ location }}</span>
+      <span v-if="row.due_at || row.overdue" class="deadline" :class="{ overdue: row.overdue }"
+            :title="malaysiaTime(row.due_at)">
+        <FlowIcon name="clock" />{{ row.overdue ? 'Overdue' : dueText(row.due_at, false, now) }}
+      </span>
+    </div>
+    <div class="context">
+      <span class="capitalize">{{ row.type || 'Not sorted' }}</span>
+      <span v-if="row.route">{{ ROUTE_LABELS[row.route] ?? row.route }}</span>
+      <span>{{ status }}</span>
+      <span v-if="row.company">{{ row.company }}</span>
+      <span v-if="row.source !== 'telegram'">{{ SOURCE_LABELS[row.source] ?? row.source }}</span>
+      <span v-if="row.reports > 1" class="reports"><FlowIcon name="users" /> {{ row.reports }} reports</span>
+      <span v-if="row.has_photo && (!showPhotos || photoFailed)"><FlowIcon name="photo" /> {{ photoFailed ? 'Photo unavailable' : 'Photo' }}</span>
+    </div>
+    <!-- The original staff-only endpoint checks the session cookie for each photo. -->
+    <img v-if="row.has_photo && showPhotos && !photoFailed" loading="lazy" decoding="async"
+         crossorigin="use-credentials" :src="apiBase + '/complaints/' + row.id + '/photo'"
+         :alt="'Report photo for ' + row.ticket" @error="photoFailed = true">
+  </NuxtLink>
+</template>
+
+<style scoped>
+.issue {
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: clamp(14px, 1.3vw, 20px);
+  color: var(--ink);
+  border-radius: 15px;
+  border: 1px solid #d7e4f5;
+  box-shadow: 0 2px 7px #34598b10, 0 8px 16px #34598b06;
+  font-weight: 450;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  transition: border-color .16s, box-shadow .16s;
+}
+.issue:hover { text-decoration: none; border-color: #83adff; box-shadow: 0 4px 15px #184caa18; }
+.reference, .where, .where span, .context { display: flex; align-items: center; }
+.reference { gap: 12px; flex-wrap: wrap; font-size: clamp(14px, 1.15vw, 17px); }
+.reference strong { line-height: 1.2; padding-right: 13px; border-right: 1px solid #bdcce0; font-weight: 650; }
+.reference small { font-size: 12px; color: var(--muted); margin-left: auto; }
+.reference .urgency { font-size: clamp(12px, 1vw, 15px); }
+h3 { font-size: clamp(18px, 1.5vw, 23px); line-height: 1.26; letter-spacing: -.026em; font-weight: 740; }
+.where { justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; font-size: clamp(14px, 1.1vw, 17px); color: #20395d; }
+.where span { gap: 6px; }
+.deadline { white-space: nowrap; }
+.context { flex-wrap: wrap; gap: 3px 14px; overflow: hidden; color: var(--muted); font-size: 12.5px; }
+.context span { position: relative; }
+.context .icon { width: 14px; height: 14px; }
+.context span + span::before { content: '·'; position: absolute; left: -9px; }
+.context .reports { color: var(--violet); font-weight: 600; }
+img { width: 100%; aspect-ratio: 2.65; border-radius: 10px; object-fit: cover; margin-top: 2px; background: var(--soft); }
+@media (max-width: 1040px) {
+  .reference { gap: 8px; }
+  .reference strong { padding-right: 9px; }
+}
+@media (max-width: 365px) {
+  .reference { gap: 5px; }
+  .reference strong { padding-right: 6px; }
+  .reference small { font-size: 11px; }
+}
+</style>

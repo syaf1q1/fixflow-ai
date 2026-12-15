@@ -1,15 +1,18 @@
 <template>
   <span class="brand">
-    <svg width="32" height="35" viewBox="0 0 33 36" fill="none" aria-hidden="true">
-      <path d="M1 32V11L15 3v29h-4V10l-6 3.5V32z" fill="currentColor" />
-      <path d="M17 3l15 8.5V18l-11-5.8v4l8 4.2V25l-8-4.2V32h-4z" fill="currentColor" />
-      <path d="M7 15l2-1v18H7zM23 25l4 2v5h-4z" fill="var(--accent)" />
+    <svg width="43" height="40" viewBox="0 0 46 42" aria-hidden="true" fill="currentColor">
+      <path d="M2 37h42v2H2zM17 7l10-6v35H17zM29 2l9 6v28h-9zM4 17l11-6v25H4zM39 16l4 2v18h-4z" />
+      <path d="M20 10l4-2m-4 7 4-2m-4 7 4-2m-4 7 4-2m-4 7 4-2M7 19l5-2m-5 7 5-2m-5 7 5-2m-5 7 5-2M31 9l4 2m-4 4 4 2m-4 4 4 2m-4 4 4 2" fill="none" stroke="white" stroke-width="1.8" />
     </svg>
-    <span>FixFlow <em>AI</em></span>
+    FixFlow AI
   </span>
 </template>
 
 <style scoped>
-.brand { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-size: 23px; font-weight: 750; letter-spacing: -1px; white-space: nowrap; }
-.brand svg, .brand em { color: var(--teal); font-style: normal; }
+.brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); font-size: clamp(22px, 2.05vw, 30px); font-weight: 800; letter-spacing: -.045em; white-space: nowrap; }
+.brand svg { color: var(--accent); }
+@media (max-width: 980px) {
+  .brand { gap: 8px; }
+  .brand svg { width: 34px; height: 32px; }
+}
 </style>
