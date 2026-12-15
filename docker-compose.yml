@@ -1,3 +1,31 @@
+# Everything in Docker:  docker compose up -d --build
+# Always add --build after the code changes: without it Docker keeps running the old backend and website.
+# Never use "docker compose down -v": -v deletes the database volume (all tickets, accounts and renovations).
+# Ports are bound to 127.0.0.1: only this computer can open them, never the network or the internet.
+
+# Settings shared by the backend and the Telegram bot (same code, same image).
+x-backend: &backend
+  build: ./backend
+  image: fixflow-backend
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://fixflow:${POSTGRES_PASSWORD}@db:5432/fixflow
+    REDIS_URL: redis://redis:6379/0
+    # Mail: the server in .env (for example Gmail) if SMTP_HOST is set there, otherwise Mailpit inside Docker.
+    SMTP_HOST: ${SMTP_HOST:-mailpit}
+    SMTP_PORT: ${SMTP_PORT:-1025}
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+    mailpit:
+      condition: service_started
+  volumes:
+    - ./uploads:/uploads        # photos: the same folder the backend in Anaconda uses, so both see every photo
+    - ./data:/data              # house rules and contractor panel (the seed writes the codes file here)
+    - ./eval:/eval:ro           # AI test set, for python -m app.ai.evaluate
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -26,36 +54,30 @@ services:
       - "127.0.0.1:8025:8025"
 
   backend:
-    build: ./backend
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql+psycopg://fixflow:${POSTGRES_PASSWORD}@db:5432/fixflow
-      REDIS_URL: redis://redis:6379/0
-      SMTP_HOST: mailpit
-      SMTP_PORT: "1025"
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_started
-      mailpit:
-        condition: service_started
-    volumes:
-      - uploads:/uploads          # residents' and contractors' photos survive a rebuild
-      - ./data:/data              # house rules and contractor panel (the seed writes the codes file here)
-      - ./eval:/eval:ro           # AI test set, for python -m app.ai.evaluate
+    <<: *backend
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+
+  # Telegram bot for a laptop (polling). Off by default; start it with:  docker compose --profile bot up -d --build
+  # Run only one bot: stop "python -m app.bot.polling" in Anaconda first. Online, use the webhook instead.
+  bot:
+    <<: *backend
+    command: ["python", "-m", "app.bot.polling"]
+    profiles: ["bot"]
+    restart: on-failure         # tries again if Telegram cannot be reached at start (not started by itself after a reboot)
+    depends_on:
+      backend:
+        condition: service_started
 
   frontend:
     build: ./frontend
+    image: fixflow-frontend
     environment:
       NUXT_PUBLIC_API_BASE: http://localhost:8000
     depends_on:
       - backend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
 
 volumes:
   db_data:
-  uploads:

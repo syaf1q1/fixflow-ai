@@ -171,8 +171,26 @@ remove them afterwards. Tests never call the real OpenAI or Telegram.
 
 The load test has its own instructions in [docs/TESTING.md](docs/TESTING.md), section 3.
 
-**Everything in Docker instead:** `docker compose up --build` runs the database, Redis, Mailpit, backend and
-website together (the database is then reachable only inside Docker). The bot then needs the webhook.
+**Everything in Docker instead** (PowerShell, from the `fixflow` folder). First stop the backend and the bot in
+Anaconda (Ctrl+C): both use port 8000 and the same Telegram bot.
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile bot up -d --build
+```
+
+- This runs the database, Redis, Mailpit, backend, website (http://localhost:3000) and the Telegram bot together.
+  Leave out `--profile bot` to run without the bot. The `docker-compose.dev.yml` part keeps the database and Redis
+  open to this computer, so `pytest` still works.
+- **Always add `--build` after the code changes.** Without it Docker keeps the old backend and website it built
+  before, and new pages get errors or show no tickets. The data are not lost: the database is a separate volume.
+- Data stay safe through `down`, `up` and `--build`. **Never use `docker compose down -v`**: `-v` deletes the
+  database volume. Photos are in the `uploads` folder, shared with the backend in Anaconda.
+- Mail uses the `SMTP_*` lines in `.env` if they are set, otherwise Mailpit.
+- Back up the database before a big change (the `backups` folder is ignored by Git):
+  `docker compose exec -T db pg_dump -U fixflow -d fixflow --clean --if-exists -f /tmp/fixflow.sql` then
+  `docker compose cp db:/tmp/fixflow.sql backups/fixflow-backup.sql`. To restore it:
+  `docker compose cp backups/fixflow-backup.sql db:/tmp/fixflow.sql` then
+  `docker compose exec -T db psql -U fixflow -d fixflow -f /tmp/fixflow.sql`.
 
 ## Using it
 
