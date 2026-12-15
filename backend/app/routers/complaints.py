@@ -30,7 +30,7 @@ from app.deps import CurrentUser, require_roles
 from app.mailer import can_deliver, send_new_job_email
 from app.photos import UPLOAD_DIR
 from app.routers.jobs import where_text
-from app.sla import FINISHED_STATUSES, is_overdue, queue_sort_key, sla_due
+from app.sla import FINISHED_STATUSES, due_time, is_overdue, queue_sort_key
 
 logger = logging.getLogger(__name__)
 MALAYSIA_TIME = timezone(timedelta(hours=8))
@@ -54,7 +54,7 @@ _TICKET = re.compile(r"^\s*(?:FF-?)?0*(\d{1,9})\s*$", re.IGNORECASE)
 DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected, linked
 
 _LIST_SQL = """
-SELECT c.id, c.created_at, c.urgency, c.complaint_type, c.location, c.route, c.status, c.text, c.source,
+SELECT c.id, c.created_at, c.sla_due_at, c.urgency, c.complaint_type, c.location, c.route, c.status, c.text, c.source,
        c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block,
        (SELECT count(*) FROM complaints l WHERE l.same_as = c.id AND l.status = 'linked') AS also_reported,
        (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
@@ -73,7 +73,7 @@ def _now() -> datetime:
 
 
 def _due(row: Any) -> datetime | None:
-    return None if row.status in DONE_STATUSES else sla_due(row.created_at, row.urgency)
+    return None if row.status in DONE_STATUSES else due_time(row.created_at, row.urgency, row.sla_due_at)
 
 
 @router.get("")
@@ -117,14 +117,14 @@ def list_complaints(
 
     rows = conn.execute(text(_LIST_SQL.format(where=" AND ".join(where))), params).all()
     now = _now()
-    rows = sorted(rows, key=lambda r: queue_sort_key(r.created_at, r.urgency, r.status, now))
+    rows = sorted(rows, key=lambda r: queue_sort_key(r.created_at, r.urgency, r.status, now, r.sla_due_at))
     return [
         {
             "id": r.id,
             "ticket": ticket_no(r.id),
             "created_at": r.created_at,
             "due_at": _due(r),
-            "overdue": is_overdue(r.created_at, r.urgency, r.status, now),
+            "overdue": is_overdue(r.created_at, r.urgency, r.status, now, r.sla_due_at),
             "urgency": r.urgency,
             "type": r.complaint_type,
             "unit": r.unit_no,
@@ -146,7 +146,7 @@ def list_complaints(
 def summary(conn: Connection = Depends(get_db)) -> dict[str, int]:
     """The count tiles at the top of the monitoring screen."""
     rows = conn.execute(
-        text("SELECT created_at, urgency, status FROM complaints WHERE status <> ALL(:done)"),
+        text("SELECT created_at, sla_due_at, urgency, status FROM complaints WHERE status <> ALL(:done)"),
         {"done": list(DONE_STATUSES)},
     ).all()
     now = _now()
@@ -159,7 +159,7 @@ def summary(conn: Connection = Depends(get_db)) -> dict[str, int]:
         "open": len(rows),
         "emergency": sum(r.urgency == "emergency" for r in rows),
         "waiting_approval": sum(r.status == "waiting_approval" for r in rows),
-        "overdue": sum(is_overdue(r.created_at, r.urgency, r.status, now) for r in rows),
+        "overdue": sum(is_overdue(r.created_at, r.urgency, r.status, now, r.sla_due_at) for r in rows),
         "auto_replied_today": auto_replied_today,
     }
 
@@ -282,8 +282,9 @@ def get_complaint(
         "logged_by": row["logged_by_email"],
         "can_message": row["telegram_chat_id"] is not None,  # staff-logged tickets: call the person back
         "created_at": row["created_at"],
-        "due_at": None if row["status"] in DONE_STATUSES else sla_due(row["created_at"], row["urgency"]),
-        "overdue": is_overdue(row["created_at"], row["urgency"], row["status"], now),
+        "due_at": None if row["status"] in DONE_STATUSES else due_time(row["created_at"], row["urgency"],
+                                                                         row["sla_due_at"]),
+        "overdue": is_overdue(row["created_at"], row["urgency"], row["status"], now, row["sla_due_at"]),
         "closed_at": row["closed_at"],
         "status": row["status"],
         # FR-30: a report joined to another ticket points to it; a main ticket lists the joined reports.
@@ -550,7 +551,7 @@ class AssignIn(BaseModel):
 def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> Assigned:
     with get_engine().begin() as conn:
         row = conn.execute(
-            text("SELECT c.status, c.same_as, c.location, c.complaint_type, c.urgency, c.created_at, "
+            text("SELECT c.status, c.same_as, c.location, c.complaint_type, c.urgency, c.created_at, c.sla_due_at, "
                  "r.telegram_chat_id, "
                  "u.unit_no, u.block FROM complaints c LEFT JOIN residents r ON r.id = c.resident_id "
                  "LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id) WHERE c.id = :c FOR UPDATE OF c"),
@@ -591,7 +592,7 @@ def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> Assigned:
                  "ORDER BY id"),
             {"co": body.company_id},
         ).scalars().all()
-        due = sla_due(row.created_at, row.urgency).astimezone(MALAYSIA_TIME)
+        due = due_time(row.created_at, row.urgency, row.sla_due_at).astimezone(MALAYSIA_TIME)
         job_email = {"ticket": ticket_no(complaint_id), "job_type": row.complaint_type or "not sorted",
                      "urgency": row.urgency or "normal", "where": where_text(row.unit_no, row.block, row.location),
                      "due": f"{due:%d %b %Y, %I:%M %p} (Malaysia time)"}

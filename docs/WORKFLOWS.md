@@ -137,6 +137,10 @@ The home page of the staff website (`frontend/app/pages/index.vue`).
   | low | 7 days |
 
   A ticket past its due time turns red as **OVERDUE**. The calculation is in `backend/app/sla.py`.
+  The due time is saved on the ticket, because the clock can restart: a resident's `/staff` request starts it
+  again, and a joined report that raises the urgency (FR-30) makes the ticket due within the new limit from that
+  report, never later than it already was. Found in the phone check on 15 Dec: a day-old "high" lift ticket that
+  got a "trapped" report kept its old 24-hour due time.
 - The list refreshes every 30 seconds (simple polling; no live connection needed for one condo).
 - Resident text is shown with `{{ }}` only (escaped). Never `v-html`.
 

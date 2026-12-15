@@ -82,7 +82,8 @@ def new_ticket(staff, unit=None, urgency="high", hours_ago=0):
     with get_engine().begin() as conn:  # as if the AI had sorted it
         conn.execute(text("UPDATE complaints SET status = 'open', route = 'staff', location = 'common_area', "
                           "complaint_type = 'lift', urgency = :u, job_note = 'Lift stops at level 5', "
-                          "created_at = now() - make_interval(hours => :h) WHERE id = :c"),
+                          "created_at = now() - make_interval(hours => :h), "
+                          "sla_due_at = NULL WHERE id = :c"),  # no saved due time: it comes from the urgency
                      {"u": urgency, "h": hours_ago, "c": ticket})
     return ticket
 

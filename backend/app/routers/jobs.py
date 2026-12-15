@@ -23,7 +23,7 @@ from app.config import load_settings
 from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
 from app.ai.same_problem import linked_chats
-from app.sla import is_overdue, sla_due
+from app.sla import due_time, is_overdue
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ FINISHED_TICKET = ("closed", "rejected")
 
 _JOBS_SQL = """
 SELECT j.id, j.complaint_id, j.status, j.contractor_note, j.photo_path IS NOT NULL AS has_photo, j.updated_at,
-       c.complaint_type, c.urgency, c.location, c.job_note, c.created_at, c.status AS ticket_status,
+       c.complaint_type, c.urgency, c.location, c.job_note, c.created_at, c.sla_due_at, c.status AS ticket_status,
        u.unit_no, u.block
 FROM jobs j
 JOIN complaints c ON c.id = j.complaint_id
@@ -83,10 +83,10 @@ def my_jobs(conn: Connection = Depends(get_db), user: CurrentUser = Depends(cont
             "type": r["complaint_type"],
             "urgency": r["urgency"],
             "where": where_text(r["unit_no"], r["block"], r["location"]),
-            # The office's due time for the ticket (from its urgency, app/sla.py). Overdue only while still open.
-            "due_at": sla_due(r["created_at"], r["urgency"]),
+            # The office's due time for the ticket (app/sla.py). Overdue only while still open.
+            "due_at": due_time(r["created_at"], r["urgency"], r["sla_due_at"]),
             "overdue": r["status"] in OPEN_JOB_STATUSES and is_overdue(r["created_at"], r["urgency"],
-                                                                       r["ticket_status"], now),
+                                                                       r["ticket_status"], now, r["sla_due_at"]),
             "job_note": r["job_note"],
             "contractor_note": r["contractor_note"],
             "has_photo": r["has_photo"],

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from sqlalchemy import Connection, text
 
 from app.db import get_engine
+from app.sla import SLA_HOURS
 
 WINDOW_HOURS = 48  # older open tickets are probably a different event of the same kind
 MAX_CANDIDATES = 5
@@ -124,9 +125,16 @@ def link(conn: Connection, complaint_id: int, main_id: int, urgency: str | None,
     ]
     raised = higher_urgency(main.urgency, urgency)
     if raised:
-        conn.execute(text("UPDATE complaints SET urgency = :u WHERE id = :m"), {"u": raised, "m": main_id})
+        # The clock restarts at the new urgency, but never gives MORE time: a day-old "high" lift ticket that gets a
+        # "trapped" report is due within 1 hour from now (LEAST skips a missing due time).
+        hours = SLA_HOURS[raised]
+        conn.execute(
+            text("UPDATE complaints SET urgency = :u, "
+                 "sla_due_at = LEAST(sla_due_at, now() + make_interval(hours => :h)) WHERE id = :m"),
+            {"u": raised, "h": hours, "m": main_id},
+        )
         events.append((main_id, "system", "urgency_raised",
-                       f"{main.urgency} -> {raised} (from {ticket_no(complaint_id)})"))
+                       f"{main.urgency} -> {raised} (from {ticket_no(complaint_id)}); due within {hours} h"))
     for target, actor, event, detail in events:
         conn.execute(
             text("INSERT INTO complaint_events (complaint_id, actor_type, event, detail) VALUES (:c, :a, :e, :d)"),

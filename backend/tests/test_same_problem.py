@@ -263,6 +263,37 @@ def test_an_emergency_report_makes_the_main_ticket_an_emergency(world):
     assert messages[-1] == MESSAGES["linked"].format(ticket=ticket_no(report["id"]), main=ticket_no(main["id"]))
 
 
+def test_a_raised_urgency_restarts_the_clock_on_the_main_ticket(world):
+    """Phone check, 15 Dec: a "high" lift ticket from yesterday got a "trapped" report. It must be due within
+    1 hour from the new report: not still due tomorrow (the old high time), and not overdue at once."""
+    world["ai"](FakeAI(sorted_as(complaint_type="lift", urgency="high")))
+    send(FIRST, "Lif Blok A berhenti di tingkat 5")
+    main = latest(FIRST)
+    with get_engine().begin() as conn:  # as if it was reported 20 hours ago: high = 24 h, so 4 hours are left
+        conn.execute(text("UPDATE complaints SET created_at = now() - interval '20 hours', "
+                          "sla_due_at = now() + interval '4 hours' WHERE id = :c"), {"c": main["id"]})
+    world["ai"](FakeAI(sorted_as(complaint_type="lift", urgency="emergency"), same_as=ticket_no(main["id"])))
+    send(THIRD, "Tolong! Ada orang terperangkap dalam lif Blok A")
+    with get_engine().connect() as conn:
+        left = conn.execute(text("SELECT sla_due_at - now() FROM complaints WHERE id = :c"),
+                            {"c": main["id"]}).scalar_one()
+        event = conn.execute(text("SELECT detail FROM complaint_events WHERE complaint_id = :c "
+                                  "AND event = 'urgency_raised'"), {"c": main["id"]}).scalar_one()
+    assert timedelta(minutes=55) < left <= timedelta(hours=1) and "due within 1 h" in event
+    staff = login("staff")
+    ticket = staff.get(f"/complaints/{main['id']}").json()
+    row = next(r for r in staff.get("/complaints").json() if r["id"] == main["id"])
+    assert ticket["overdue"] is False and row["overdue"] is False and ticket["due_at"] == row["due_at"]
+    # A smaller urgency never gives more time back: a "normal" report leaves the 1-hour due time alone.
+    world["ai"](FakeAI(sorted_as(complaint_type="lift")))
+    send(SECOND, "Lif Blok A bising")
+    with get_engine().begin() as conn:
+        assert same_problem.link(conn, latest(SECOND)["id"], main["id"], "normal", "test") is True
+        left_after = conn.execute(text("SELECT sla_due_at - now() FROM complaints WHERE id = :c"),
+                                  {"c": main["id"]}).scalar_one()
+    assert left_after <= timedelta(hours=1)
+
+
 def test_the_main_ticket_closed_while_the_ai_was_thinking(world):
     world["ai"](FakeAI())
     send(FIRST, GARBAGE)
