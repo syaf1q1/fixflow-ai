@@ -23,6 +23,8 @@ const form = reactive({ email: '', role: 'staff' as Role, company_id: null as nu
 const message = ref('')
 const error = ref('')
 const busy = ref(false)
+const showInvite = ref(false)
+const isDev = import.meta.dev
 
 async function load() {
   try {
@@ -45,6 +47,7 @@ async function invite() {
     message.value = `Account created. A verification email was sent to ${created.email}.`
     form.email = ''
     form.company_id = null
+    showInvite.value = false
     await load()
   } catch (e) {
     error.value = errorMessage(e, 'Could not create the account. Check the email and role.')
@@ -70,10 +73,15 @@ onMounted(load)
 
 <template>
   <section>
-    <h1>Accounts</h1>
+    <div class="page-head">
+      <h1>Accounts</h1>
+      <button class="secondary" aria-controls="invite" :aria-expanded="showInvite" @click="showInvite = !showInvite">
+        <FlowIcon :name="showInvite ? 'x' : 'plus'" />{{ showInvite ? 'Cancel' : 'Add an account' }}
+      </button>
+    </div>
 
-    <form class="card form invite" @submit.prevent="invite">
-      <h2>Add an account</h2>
+    <form v-if="showInvite" id="invite" class="card form" @submit.prevent="invite">
+      <h2><FlowIcon name="mail" />Invite a team member</h2>
       <label>Email <input v-model="form.email" type="email" required maxlength="255"></label>
       <label>Role
         <select v-model="form.role">
@@ -88,36 +96,41 @@ onMounted(load)
           <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }} ({{ c.trade }})</option>
         </select>
       </label>
-      <p class="hint">They get an email link to verify their email and choose a password (valid 48 hours).
-        In development the email is in Mailpit: http://localhost:8025</p>
+      <p class="hint">The invitation link lets them verify their email and choose a password. It expires in 48 hours.
+        <a v-if="isDev" href="http://localhost:8025" target="_blank" rel="noopener noreferrer">Open Mailpit</a>
+      </p>
       <button type="submit" :disabled="busy">Send invitation</button>
     </form>
 
     <p v-if="message" class="ok" role="status">{{ message }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
-    <table>
-      <thead>
-        <tr><th>Email</th><th>Role</th><th>Company</th><th>Email verified</th><th>Status</th><th /></tr>
-      </thead>
-      <tbody>
-        <tr v-for="u in users" :key="u.id">
-          <td>{{ u.email }}</td>
-          <td>{{ u.role }}</td>
-          <td>{{ u.company ?? '–' }}</td>
-          <td>{{ u.email_verified ? 'Yes' : 'Not yet' }}</td>
-          <td>{{ u.locked ? 'Locked' : 'Active' }}</td>
-          <td>
-            <button v-if="!u.email_verified" class="secondary" type="button" @click="act(u, 'resend')">Resend link</button>
-            <button v-if="u.locked" class="secondary" type="button" @click="act(u, 'unlock')">Unlock</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div class="paper records">
+      <table aria-label="Team accounts">
+        <thead>
+          <tr><th>Email</th><th>Role</th><th>Company</th><th>Email verified</th><th>Status</th><th /></tr>
+        </thead>
+        <tbody>
+          <tr v-for="u in users" :key="u.id">
+            <td data-label="Email">{{ u.email }}</td>
+            <td data-label="Role"><span class="capitalize">{{ u.role }}</span></td>
+            <td data-label="Company">{{ u.company ?? '–' }}</td>
+            <td data-label="Verified">{{ u.email_verified ? 'Yes' : 'Not yet' }}</td>
+            <td data-label="Status"><span class="chip" :class="{ 'u-emergency': u.locked }">{{ u.locked ? 'Locked' : 'Active' }}</span></td>
+            <td class="account-actions">
+              <button v-if="!u.email_verified" class="secondary" type="button" @click="act(u, 'resend')">Resend link</button>
+              <button v-if="u.locked" class="secondary" type="button" @click="act(u, 'unlock')">Unlock</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.invite { max-width: 480px; margin-bottom: 20px; }
-.invite h2 { margin: 0; font-size: 18px; }
+#invite { grid-template-columns: repeat(auto-fit, minmax(min(220px,100%), 1fr)); }
+#invite :is(h2, p) { grid-column: 1/-1; }
+#invite button { justify-self: start; }
+.account-actions button { margin: 3px; }
 </style>

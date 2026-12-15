@@ -35,21 +35,25 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="card login">
-    <h1>FixFlow AI</h1>
-    <p class="hint">Residensi Contoh management office – staff and contractor login</p>
+  <section class="auth-content">
+    <p class="eyebrow">Management office</p>
+    <h1>Welcome back</h1>
+    <p class="hint">Log in with your staff or contractor account.</p>
     <form class="form" @submit.prevent="submit">
-      <label>Email <input v-model="email" type="email" required maxlength="255" autocomplete="username"></label>
+      <label>Email
+        <span class="input-icon">
+          <FlowIcon name="mail" />
+          <input v-model="email" type="email" required maxlength="255" autocomplete="username" placeholder="you@example.com">
+        </span>
+      </label>
       <label>Password
-        <input v-model="password" type="password" required maxlength="64" autocomplete="current-password">
+        <span class="input-icon">
+          <FlowIcon name="lock" />
+          <input v-model="password" type="password" required maxlength="64" autocomplete="current-password" placeholder="Enter your password">
+        </span>
       </label>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <button type="submit" :disabled="busy">{{ busy ? 'Logging in…' : 'Log in' }}</button>
+      <button type="submit" :disabled="busy">{{ busy ? 'Logging in…' : 'Log in' }}<FlowIcon name="right" /></button>
     </form>
   </section>
 </template>
-
-<style scoped>
-.login { max-width: 380px; margin: 60px auto; }
-.login h1 { margin: 0 0 4px; }
-</style>

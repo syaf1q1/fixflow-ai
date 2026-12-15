@@ -125,15 +125,15 @@ onMounted(load)
 
 <template>
   <section>
-    <h1>Renovations</h1>
-
     <form class="card permit-check" @submit.prevent="checkPermit">
-      <h2>Guardhouse permit check</h2>
-      <div class="filters">
-        <input v-model="permit" maxlength="20" required placeholder="PMT-000008" aria-label="Permit number">
-        <button type="submit">Check permit</button>
+      <div class="page-head">
+        <h2><FlowIcon name="security" />Guardhouse permit check</h2>
+        <div class="filters">
+          <input v-model="permit" maxlength="20" required placeholder="PMT-000008" aria-label="Permit number">
+          <button type="submit">Check permit</button>
+        </div>
       </div>
-      <p v-if="permitError" class="error">{{ permitError }}</p>
+      <p v-if="permitError" class="error" role="alert">{{ permitError }}</p>
       <div v-if="permitResult" :class="permitResult.valid_today ? 'ok' : 'error'">
         <strong>{{ permitResult.valid_today ? '✔ Can work today' : '✖ Cannot work today' }}</strong> – {{ permitResult.reason }}<br>
         {{ permitResult.permit_no }} · Unit {{ permitResult.unit }} · {{ permitResult.contractor }} ·
@@ -141,26 +141,29 @@ onMounted(load)
       </div>
     </form>
 
-    <nav class="tabs" aria-label="Application lists">
-      <button v-for="f in FILTERS" :key="f.value" type="button" :class="{ active: status === f.value }"
-              @click="status = f.value; load()">
-        {{ f.label }}
-      </button>
-    </nav>
-    <form class="filters" @submit.prevent="load">
-      <input v-model="search" type="search" maxlength="50" placeholder="RN-000008, PMT-000008 or unit A-12-03" aria-label="Search">
-      <button type="submit">Search</button>
-      <button type="button" class="secondary" @click="search = ''; load()">Clear</button>
-    </form>
+    <div class="paper">
+      <form class="paper-head" @submit.prevent="load">
+        <h1>Renovations</h1>
+        <input v-model="search" type="search" maxlength="50" placeholder="Application, permit or unit" aria-label="Search">
+        <button type="submit"><FlowIcon name="search" />Search</button>
+        <button type="button" class="secondary" @click="search = ''; load()">Clear</button>
+      </form>
+      <nav class="tabs" aria-label="Application lists">
+        <button v-for="f in FILTERS" :key="f.value" type="button" :class="{ active: status === f.value }"
+                :aria-pressed="status === f.value" @click="status = f.value; load()">
+          {{ f.label }}
+        </button>
+      </nav>
+    </div>
 
-    <p v-if="error" class="error">{{ error }}</p>
-    <p v-if="message" class="ok">{{ message }}</p>
-    <p v-if="!apps.length" class="card hint">No applications here.</p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="message" class="ok" role="status">{{ message }}</p>
+    <p v-if="!apps.length" class="card empty"><FlowIcon name="hammer" />No applications here.</p>
 
     <article v-for="app in apps" :key="app.id" class="card reno-card">
       <header class="ticket-head">
-        <h2>{{ app.number }}</h2>
-        <span class="chip status">{{ STATUS[app.status] ?? app.status }}</span>
+        <h2><FlowIcon name="hammer" />{{ app.number }}</h2>
+        <span class="chip" :class="'s-' + app.status">{{ STATUS[app.status] ?? app.status }}</span>
         <span v-if="app.permit_no" class="chip u-low">Permit {{ app.permit_no }}</span>
         <span v-if="app.permit_no" class="chip" :class="app.deposit_paid ? 'u-low' : 'u-high'">
           Deposit {{ app.deposit_paid ? 'paid' : 'not paid' }}
@@ -180,10 +183,10 @@ onMounted(load)
           </dl>
         </div>
         <div>
-          <h3>Code checks (Rules 1.2, 1.4, 1.5)</h3>
-          <p v-if="!app.code_problems.length" class="hint">✔ Dates and workers are within the rules.</p>
+          <h3><FlowIcon name="clipboard" />House rules 1.2, 1.4 and 1.5</h3>
+          <p v-if="!app.code_problems.length" class="hint">Dates and crew size meet the rules.</p>
           <ul v-else class="reasons"><li v-for="p in app.code_problems" :key="p">{{ p }}</li></ul>
-          <h3>AI summary (staff decide)</h3>
+          <h3><FlowIcon name="spark" />AI summary for staff review</h3>
           <p v-if="app.ai_summary" class="sent">{{ app.ai_summary }}</p>
           <p v-else-if="thinking[app.id]" class="hint">The AI is writing a summary…</p>
           <p v-else class="hint">No AI summary.</p>

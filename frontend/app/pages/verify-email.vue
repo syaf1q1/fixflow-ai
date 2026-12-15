@@ -36,15 +36,16 @@ async function submit() {
 </script>
 
 <template>
-  <section class="card verify">
+  <section class="auth-content">
+    <p class="eyebrow">Account setup</p>
     <h1>Verify your email</h1>
-    <p v-if="!token" class="error">This link is incomplete. Open the full link from the email.</p>
+    <p v-if="!token" class="error" role="alert">This link is incomplete. Open the full link from the email.</p>
     <template v-else-if="done">
-      <p class="ok">Your email is verified and your password is set.</p>
-      <NuxtLink to="/login">Go to login</NuxtLink>
+      <p class="ok" role="status">Your email is verified and your password is set.</p>
+      <NuxtLink to="/login" class="button">Go to login</NuxtLink>
     </template>
     <form v-else class="form" @submit.prevent="submit">
-      <p class="hint">Choose your password: 12 to 64 characters.</p>
+      <p class="hint">Use 12 to 64 characters for your new password.</p>
       <label>New password
         <input v-model="password" type="password" required minlength="12" maxlength="64" autocomplete="new-password">
       </label>
@@ -56,7 +57,3 @@ async function submit() {
     </form>
   </section>
 </template>
-
-<style scoped>
-.verify { max-width: 420px; margin: 60px auto; }
-</style>

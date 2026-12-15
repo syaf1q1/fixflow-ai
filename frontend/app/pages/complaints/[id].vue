@@ -158,18 +158,23 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ticket-page">
-    <p><NuxtLink to="/">← All tickets</NuxtLink></p>
-    <p v-if="error" class="error">{{ error }}</p>
-    <p v-if="message" class="ok">{{ message }}</p>
+    <p><NuxtLink to="/"><FlowIcon name="left" /> All tickets</NuxtLink></p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="message" class="ok" role="status">{{ message }}</p>
 
+    <p v-if="!ticket && !error" class="hint" role="status">Loading ticket…</p>
     <template v-if="ticket">
       <header class="ticket-head">
         <h1>{{ ticket.ticket }}</h1>
-        <span class="chip" :class="`u-${ticket.ai.urgency}`">{{ ticket.ai.urgency ?? 'not sorted' }}</span>
-        <span class="chip status">{{ STATUS_LABELS[ticket.status] ?? ticket.status }}</span>
+        <UrgencyBadge :level="ticket.ai.urgency" />
+        <span class="chip" :class="'s-' + ticket.status">{{ STATUS_LABELS[ticket.status] ?? ticket.status }}</span>
         <span v-if="ticket.overdue" class="chip u-emergency">OVERDUE</span>
         <span v-if="ticket.also_reported.length" class="chip reports">Reported by {{ ticket.also_reported.length + 1 }} residents</span>
       </header>
+
+      <p v-if="ticket.ai.urgency === 'emergency' && !finished && !linked" class="error" role="alert">
+        <strong>Emergency.</strong> Call the guardhouse and {{ ticket.ai.type === 'lift' ? 'lift rescue' : 'emergency services' }} first. FixFlow only records the report.
+      </p>
 
       <div v-if="linked && ticket.same_as" class="card linked-note">
         <h2>Joined to {{ ticket.same_as.ticket }}</h2>
@@ -185,7 +190,7 @@ onBeforeUnmount(() => {
 
       <div class="grid">
         <div class="card">
-          <h2>Complaint</h2>
+          <h2><FlowIcon name="ticket" />Complaint</h2>
           <p class="complaint-text">{{ ticket.text }}</p>
           <img v-if="photoUrl" :src="photoUrl" alt="Photo sent by the resident" class="photo">
           <dl class="facts">
@@ -198,7 +203,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="card">
-          <h2>AI result and route</h2>
+          <h2><FlowIcon name="spark" />AI result and route</h2>
           <dl class="facts">
             <dt>Type</dt><dd>{{ ticket.ai.type ?? '–' }}</dd>
             <dt>Location</dt><dd>{{ ticket.ai.location ? LOCATION_LABELS[ticket.ai.location] : '–' }}</dd>
@@ -215,7 +220,7 @@ onBeforeUnmount(() => {
               <li v-for="r in ticket.route_reasons" :key="r">{{ reasonLabel(r) }}</li>
             </ul>
           </template>
-          <p v-if="ticket.rule_quoted" class="rule">📘 {{ ticket.rule_quoted }}</p>
+          <p v-if="ticket.rule_quoted" class="rule"><FlowIcon name="clipboard" /> {{ ticket.rule_quoted }}</p>
           <p v-if="ticket.job_note" class="hint">Job note: {{ ticket.job_note }}</p>
         </div>
       </div>
@@ -236,7 +241,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="waiting" class="card action">
-        <h2>Decision needed</h2>
+        <h2><FlowIcon name="clipboard" />Decision needed</h2>
         <p v-if="ticket.can_message" class="hint">The AI wrote this draft. Edit it, then approve or reject. Only this text is sent to the resident.</p>
         <p v-else class="hint">The AI wrote this draft. This ticket was logged by staff, so nothing is sent on Telegram: read the final text to the person when you call back.</p>
         <textarea v-model="reply" rows="5" maxlength="1000" aria-label="Reply to the resident" />
@@ -264,7 +269,7 @@ onBeforeUnmount(() => {
       </div>
 
       <form v-if="canAssign" class="card action" @submit.prevent="assign">
-        <h2>Send a JMB panel contractor</h2>
+        <h2><FlowIcon name="briefcase" />Send a JMB panel contractor</h2>
         <p class="hint">Common-area work only. Companies for this type of problem are listed first (★).</p>
         <select v-model="assignTo" aria-label="Contractor company" required>
           <option v-for="c in companies" :key="c.id" :value="c.id">
@@ -313,7 +318,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="card">
-        <h2>Timeline</h2>
+        <h2><FlowIcon name="history" />Timeline</h2>
         <ol class="timeline">
           <li v-for="(item, index) in ticket.timeline" :key="index">
             <span class="when">{{ malaysiaTime(item.at) }}</span>

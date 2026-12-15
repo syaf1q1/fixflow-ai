@@ -32,6 +32,7 @@ const error = ref('')
 const message = ref('')
 const busy = ref<number | null>(null)
 const showFinished = ref(false)
+const ready = ref(false)
 
 const openJobs = computed(() => jobs.value.filter(job => job.next_step))
 const finishedJobs = computed(() => jobs.value.filter(job => !job.next_step))
@@ -41,6 +42,8 @@ async function load() {
     jobs.value = await api<Job[]>('/jobs')
   } catch (e) {
     error.value = errorMessage(e, 'Could not load your jobs.')
+  } finally {
+    ready.value = true
   }
 }
 
@@ -91,24 +94,50 @@ onBeforeUnmount(() => clearInterval(timer))
 
 <template>
   <section>
-    <h1>My jobs</h1>
-    <p class="hint">Jobs from the JMB management office. Only your company's jobs are shown. You also get an email when
-      the office assigns a new job; for an emergency the office will phone you too.</p>
-    <p v-if="error" class="error">{{ error }}</p>
-    <p v-if="message" class="ok">{{ message }}</p>
+    <div class="page-head">
+      <div>
+        <h1>My jobs <span class="chip">{{ openJobs.length }} open</span></h1>
+        <p class="hint">Your company’s assignments from the JMB. The office emails new jobs and calls for emergencies.</p>
+      </div>
+      <button v-if="finishedJobs.length" type="button" class="secondary" :aria-expanded="showFinished" @click="showFinished = !showFinished">
+        <FlowIcon name="history" />{{ showFinished ? 'Hide' : 'Show' }} finished jobs ({{ finishedJobs.length }})
+      </button>
+    </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="message" class="ok" role="status">{{ message }}</p>
 
-    <p v-if="!openJobs.length" class="card hint">No open jobs. New jobs appear here when the office assigns them.</p>
+    <div v-if="showFinished && finishedJobs.length" class="paper records">
+      <div class="paper-head"><h2>Finished jobs</h2></div>
+      <table>
+        <thead><tr><th>Ticket</th><th>Where</th><th>Status</th><th>Your note</th><th>Updated</th></tr></thead>
+        <tbody>
+          <tr v-for="job in finishedJobs" :key="job.id">
+            <td data-label="Ticket">{{ job.ticket }}</td>
+            <td data-label="Location">{{ job.where }}</td>
+            <td data-label="Status">{{ JOB_LABELS[job.status] ?? job.status }}</td>
+            <td data-label="Your note">{{ job.contractor_note ?? '–' }}</td>
+            <td data-label="Updated">{{ malaysiaTime(job.updated_at) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p v-if="!ready" role="status" class="hint">Loading jobs…</p>
+    <div v-else-if="!openJobs.length && !error" class="card empty">
+      <FlowIcon name="briefcase" /><h2>No open jobs</h2>
+      <p>New assignments from the management office will appear here.</p>
+    </div>
 
     <article v-for="job in openJobs" :key="job.id" class="card job-card" :class="{ 'job-emergency': job.urgency === 'emergency' }">
       <header class="ticket-head">
-        <h2>{{ job.ticket }}</h2>
-        <span class="chip" :class="`u-${job.urgency}`">{{ job.urgency ?? '–' }}</span>
-        <span class="chip status">{{ JOB_LABELS[job.status] ?? job.status }}</span>
+        <h2><FlowIcon name="briefcase" />{{ job.ticket }}</h2>
+        <UrgencyBadge :level="job.urgency" />
+        <span class="chip" :class="'s-' + job.status">{{ JOB_LABELS[job.status] ?? job.status }}</span>
         <span v-if="job.overdue" class="chip u-emergency">OVERDUE</span>
       </header>
       <dl class="facts">
-        <dt>Where</dt><dd>{{ job.where }}</dd>
-        <dt>Type</dt><dd>{{ job.type ?? '–' }}</dd>
+        <dt>Location</dt><dd>{{ job.where }}</dd>
+        <dt>Type</dt><dd class="capitalize">{{ job.type ?? '–' }}</dd>
         <dt>Job</dt><dd>{{ job.job_note ?? '–' }}</dd>
         <dt>Due by</dt><dd :class="{ overdue: job.overdue }">{{ job.overdue ? 'OVERDUE – ' : '' }}{{ malaysiaTime(job.due_at) }}</dd>
         <dt>Reported</dt><dd>{{ malaysiaTime(job.reported_at) }}</dd>
@@ -124,29 +153,10 @@ onBeforeUnmount(() => clearInterval(timer))
           </label>
         </template>
         <button type="submit" :disabled="busy === job.id || (job.next_step === 'done' && !notes[job.id]?.trim())">
-          {{ BUTTON[job.next_step!] }}
+          <FlowIcon :name="job.next_step === 'done' ? 'check' : 'right'" />
+          {{ busy === job.id ? 'Saving…' : BUTTON[job.next_step!] }}
         </button>
       </form>
     </article>
-
-    <p v-if="finishedJobs.length">
-      <button type="button" class="secondary" @click="showFinished = !showFinished">
-        {{ showFinished ? 'Hide' : 'Show' }} finished jobs ({{ finishedJobs.length }})
-      </button>
-    </p>
-    <div v-if="showFinished && finishedJobs.length" class="table-wrap">
-    <table>
-      <thead><tr><th>Ticket</th><th>Where</th><th>Status</th><th>Your note</th><th>Updated</th></tr></thead>
-      <tbody>
-        <tr v-for="job in finishedJobs" :key="job.id">
-          <td>{{ job.ticket }}</td>
-          <td>{{ job.where }}</td>
-          <td>{{ JOB_LABELS[job.status] ?? job.status }}</td>
-          <td>{{ job.contractor_note ?? '–' }}</td>
-          <td>{{ malaysiaTime(job.updated_at) }}</td>
-        </tr>
-      </tbody>
-    </table>
-    </div>
   </section>
 </template>

@@ -1,18 +1,21 @@
-// Staff and contractor website. Rendered in the browser (ssr: false): every page is behind login.
-// Tailwind CSS: add it on Day 4 the same way as in your earlier Nuxt project.
+// In local development, keep the login cookie on the same origin and connect to
+// the Python server on IPv4. On Windows, localhost:8000 may also reach Docker on IPv6.
+const localApi = process.env.NODE_ENV === 'development' && !process.env.NUXT_PUBLIC_API_BASE
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-01',
   devtools: { enabled: false },
   ssr: false,
+  routeRules: localApi ? { '/api/**': { proxy: 'http://127.0.0.1:8000/**' } } : {},
   runtimeConfig: {
     public: {
-      apiBase: 'http://localhost:8000', // overridden by NUXT_PUBLIC_API_BASE
+      apiBase: localApi ? '/api' : 'http://localhost:8000', // overridden by NUXT_PUBLIC_API_BASE
     },
   },
   app: {
     head: {
       htmlAttrs: { lang: 'en' },
-      title: 'FixFlow AI – Staff',
+      title: 'FixFlow AI · Residensi',
     },
   },
   typescript: { strict: true },
