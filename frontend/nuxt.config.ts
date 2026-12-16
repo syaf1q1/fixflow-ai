@@ -16,6 +16,7 @@ export default defineNuxtConfig({
     head: {
       htmlAttrs: { lang: 'en' },
       title: 'FixFlow AI · Residensi',
+      link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }], // the FixFlow logo (public/favicon.svg)
     },
   },
   typescript: { strict: true },

@@ -5,7 +5,12 @@ const { user, logout } = useAuth()
 const route = useRoute()
 const isStaff = computed(() => user.value?.role === 'staff' || user.value?.role === 'admin')
 const profile = ref<HTMLDetailsElement>()
-const account = computed(() => user.value?.email.split('@')[0] ?? '')
+// Name shown in the top bar. A demo inbox address "yourname+admin@gmail.com" shows "admin" (the part after +),
+// so each test account keeps its own name and letter; "staff@fixflow.test" shows "staff".
+const account = computed(() => {
+  const name = user.value?.email.split('@')[0] ?? ''
+  return name.includes('+') ? name.slice(name.lastIndexOf('+') + 1) || name : name
+})
 const roles = { staff: 'JMB staff', admin: 'JMB admin', contractor: 'Contractor' }
 const authPage = computed(() => !!route.meta.public)
 // The reset link reuses /verify-email, so name the tab after what the page shows.
@@ -44,7 +49,7 @@ watch(() => route.fullPath, () => hideProfile())
         <StaffAlerts v-if="isStaff" />
         <details ref="profile" @keydown.esc="hideProfile()">
           <summary aria-label="Account menu">
-            <span class="avatar">{{ account.slice(0, 2).toUpperCase() }}</span>
+            <span class="avatar">{{ account.charAt(0).toUpperCase() }}</span>
             <span class="identity"><strong>{{ account }}</strong></span>
             <FlowIcon name="down" />
           </summary>
