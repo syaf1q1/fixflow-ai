@@ -18,7 +18,7 @@ const pageTitle = computed(() => route.path === '/verify-email' && route.query.r
   ? 'Choose a new password' : titles[route.path] ?? 'Ticket details')
 const titles: Record<string, string> = {
   '/': 'Tickets', '/jobs': 'My jobs', '/renovations': 'Renovations', '/users': 'Accounts',
-  '/audit': 'Audit log', '/login': 'Log in', '/verify-email': 'Verify email', '/forgot-password': 'Forgot password',
+  '/audit': 'Audit log', '/stats': 'Stats', '/login': 'Log in', '/verify-email': 'Verify email', '/forgot-password': 'Forgot password',
 }
 useHead(() => ({ title: pageTitle.value + ' · FixFlow AI' }))
 
@@ -38,6 +38,7 @@ watch(() => route.fullPath, () => hideProfile())
         <template v-if="isStaff">
           <NuxtLink to="/" :class="{ current: route.path.startsWith('/complaints/') }"><FlowIcon name="tag" />Tickets</NuxtLink>
           <NuxtLink to="/renovations"><FlowIcon name="helmet" />Renovations</NuxtLink>
+          <NuxtLink to="/stats"><FlowIcon name="layers" />Stats</NuxtLink>
         </template>
         <NuxtLink v-if="user.role === 'contractor'" to="/jobs"><FlowIcon name="briefcase" />My jobs</NuxtLink>
         <template v-if="user.role === 'admin'">

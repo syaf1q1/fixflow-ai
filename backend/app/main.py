@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import load_settings
 from app.job_reminders import check_minutes, reminder_loop
-from app.routers import audit_log, auth, complaints, jobs, renovations, telegram, users
+from app.routers import audit_log, auth, complaints, jobs, renovations, stats, telegram, users
 
 
 @asynccontextmanager
@@ -43,6 +43,7 @@ app.include_router(complaints.router)
 app.include_router(jobs.router)
 app.include_router(renovations.router)
 app.include_router(audit_log.router)
+app.include_router(stats.router)
 
 
 @app.get("/health")

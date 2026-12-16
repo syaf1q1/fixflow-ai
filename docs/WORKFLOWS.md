@@ -154,6 +154,11 @@ The home page of the staff website (`frontend/app/pages/index.vue`).
 - **Timeline:** every event with time and who did it (created, AI sorted, routed, approved, assigned, contractor
   updates, closed). Stored in `complaint_events`.
 
+### Stats page
+- **Stats** in the top bar (staff and admin): the last 7, 30 or 90 days in numbers – reports per day, by type,
+  route, urgency and block; how many tickets were closed within the target time; what residents answered to
+  "is it fixed?"; jobs per panel contractor; AI calls and cost. Counts only, no resident details.
+
 ### Ticket status
 
 ```
