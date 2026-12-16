@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.ai.tracing import flush as flush_traces
 from app.config import load_settings
 from app.job_reminders import check_minutes, reminder_loop
 from app.routers import audit_log, auth, complaints, jobs, renovations, stats, telegram, users
@@ -19,6 +20,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     minutes = check_minutes()
     task = asyncio.create_task(reminder_loop(minutes)) if minutes else None
     yield
+    flush_traces()
     if task:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

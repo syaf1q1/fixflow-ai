@@ -76,7 +76,7 @@ Each requirement has an ID so tests and the demo can point to it. **Priority:** 
 | NFR-07 | Secrets | API keys, the bot token and database passwords live in `.env` only, never in Git. |
 | NFR-08 | Load | A request limit per resident (Redis). A Locust test records how many users the system handles. |
 | NFR-09 | Privacy | The database is not reachable from the internet. Closed complaints are deleted after 12 months (PDPA 2010). |
-| NFR-10 | Cost | Every AI call logs tokens, time and cost; the cost per complaint is reported. |
+| NFR-10 | Cost | Every AI call logs tokens, time and cost; the cost per complaint is reported. Optional: each complaint's AI workflow is traced in Langfuse (one trace per ticket, masked text only, off without keys). |
 | NFR-11 | Configurable | The AI model is chosen in `.env`, so two models can be compared without changing code. |
 
 ## 4. Out of scope (for the one-week build)

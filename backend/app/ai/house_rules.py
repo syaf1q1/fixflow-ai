@@ -22,6 +22,7 @@ import openai
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app.ai import tracing
 from app.ai.llm import _client, _log, call_structured, load_prompt
 from app.ai.schemas import RulePick
 from app.config import load_settings
@@ -69,13 +70,16 @@ def embed(texts: list[str], complaint_id: int | None = None) -> list[list[float]
     """Text -> numbers with the OpenAI embedding model. None if the AI is down (the caller then says "not found")."""
     model = load_settings().openai_embedding_model
     started = time.perf_counter()
-    try:
-        response = _client().embeddings.create(model=model, input=texts, dimensions=DIMENSIONS)
-    except openai.APIError as error:
-        _log("embed", complaint_id, started, None, ok=False, model=model)
-        print(f"AI embed failed: {type(error).__name__}.")
-        return None
-    _log("embed", complaint_id, started, response.usage, ok=True, model=model)
+    with tracing.generation("embed", model, texts, as_type="embedding") as call:
+        try:
+            response = _client().embeddings.create(model=model, input=texts, dimensions=DIMENSIONS)
+        except openai.APIError as error:
+            _log("embed", complaint_id, started, None, ok=False, model=model)
+            call.done(ok=False, error=type(error).__name__)
+            print(f"AI embed failed: {type(error).__name__}.")
+            return None
+        _log("embed", complaint_id, started, response.usage, ok=True, model=model)
+        call.done(output=f"{len(response.data)} vectors of {DIMENSIONS} numbers", usage=response.usage)
     return [item.embedding for item in response.data]
 
 

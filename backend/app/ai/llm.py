@@ -5,6 +5,7 @@
   never waits long because the AI is slow or down.
 - Returns None when there is no usable answer. Callers treat None as "not sorted by AI".
 - The API key is only read from .env and is never logged or printed.
+- With Langfuse keys in .env, every call is also traced (app/ai/tracing.py); without them nothing changes.
 """
 
 import re
@@ -17,6 +18,7 @@ import openai
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import text
 
+from app.ai import tracing
 from app.config import load_settings
 from app.db import get_engine
 
@@ -50,6 +52,10 @@ def _cost(input_tokens: int | None, output_tokens: int | None) -> float | None:
     return (input_tokens * settings.openai_input_usd_per_1m + output_tokens * settings.openai_output_usd_per_1m) / 1e6
 
 
+def _cost_of(usage) -> float | None:  # noqa: ANN001
+    return _cost(getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None))
+
+
 def _log(step: str, complaint_id: int | None, started: float, usage, ok: bool,  # noqa: ANN001
          model: str | None = None) -> None:
     """One row in ai_runs. `model` is given for embeddings; chat prices are then not used for the cost."""
@@ -75,28 +81,34 @@ def _log(step: str, complaint_id: int | None, started: float, usage, ok: bool,  
 
 def call_structured(step: str, prompt: str, schema: type[Schema], complaint_id: int | None = None) -> Schema | None:
     """Sends the prompt and returns the answer as `schema`, or None if there is no valid answer."""
+    model = load_settings().openai_model
+    messages = [
+        {"role": "system", "content": "Reply with one JSON object only."},
+        {"role": "user", "content": prompt},
+    ]
     for _ in range(MAX_TRIES):
         started = time.perf_counter()
         usage = None
-        try:
-            response = _client().chat.completions.create(
-                model=load_settings().openai_model,
-                messages=[
-                    {"role": "system", "content": "Reply with one JSON object only."},
-                    {"role": "user", "content": prompt},
-                ],
-                response_format={"type": "json_object"},
-            )
-            usage = response.usage
-            answer = schema.model_validate_json(response.choices[0].message.content or "")
-        except openai.APIError as error:  # timeout, no connection, bad key, rate limit, server error
-            _log(step, complaint_id, started, usage, ok=False)
-            print(f"AI {step} failed: {type(error).__name__}. The complaint goes to staff.")
-            return None
-        except ValidationError:  # wrong or incomplete JSON: try once more
-            _log(step, complaint_id, started, usage, ok=False)
-            continue
-        _log(step, complaint_id, started, usage, ok=True)
-        return answer
+        content = None
+        with tracing.generation(step, model, messages) as call:
+            try:
+                response = _client().chat.completions.create(
+                    model=model, messages=messages, response_format={"type": "json_object"},
+                )
+                usage = response.usage
+                content = response.choices[0].message.content or ""
+                answer = schema.model_validate_json(content)
+            except openai.APIError as error:  # timeout, no connection, bad key, rate limit, server error
+                _log(step, complaint_id, started, usage, ok=False)
+                call.done(usage=usage, ok=False, error=type(error).__name__)
+                print(f"AI {step} failed: {type(error).__name__}. The complaint goes to staff.")
+                return None
+            except ValidationError:  # wrong or incomplete JSON: try once more
+                _log(step, complaint_id, started, usage, ok=False)
+                call.done(output=content, usage=usage, cost_usd=_cost_of(usage), ok=False, error="Invalid JSON")
+                continue
+            _log(step, complaint_id, started, usage, ok=True)
+            call.done(output=answer.model_dump(), usage=usage, cost_usd=_cost_of(usage))
+            return answer
     print(f"AI {step} gave invalid answers {MAX_TRIES} times. The complaint goes to staff.")
     return None

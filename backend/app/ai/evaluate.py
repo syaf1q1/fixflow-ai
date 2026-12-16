@@ -166,7 +166,9 @@ def main() -> None:
     if args.model:
         os.environ["OPENAI_MODEL"] = args.model  # load_settings() reads it on every call
 
+    from app.ai import tracing
     from app.ai.graph import run_graph  # after the model is set
+    from app.ai.workflow import decided
     from app.config import load_settings
     from app.db import get_engine
 
@@ -181,7 +183,9 @@ def main() -> None:
     results = []
     for case in cases:
         started = time.perf_counter()
-        state = dict(run_graph(None, case["text"]))
+        with tracing.trace(f"Eval case {case['id']}", tags=["evaluation", settings.openai_model]) as run:
+            state = dict(run_graph(None, case["text"]))
+            run.done(output=decided(state))
         state["_seconds"] = time.perf_counter() - started
         result = check(case, state)
         results.append(result)
@@ -205,6 +209,7 @@ def main() -> None:
     print()
     print(markdown)
     print(f"Saved to eval/results/{name}.md")
+    tracing.flush()
 
 
 if __name__ == "__main__":

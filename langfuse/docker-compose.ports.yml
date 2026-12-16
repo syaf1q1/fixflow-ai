@@ -1,0 +1,18 @@
+# Runs a local Langfuse (v4, self-hosted from https://github.com/langfuse/langfuse) NEXT TO FixFlow.
+# Langfuse's own docker-compose.yml uses port 3000 (FixFlow's website) and 6379 (FixFlow's Redis).
+# This file only moves those: the Langfuse website goes to http://localhost:3100 and Langfuse's Redis is not
+# published on the host (Langfuse reaches it inside its own Docker network). Langfuse's files are not changed.
+# Start (PowerShell, from the fixflow folder; use your own Langfuse folder):
+#   docker compose -p langfuse -f C:\path\to\langfuse\docker-compose.yml -f langfuse\docker-compose.ports.yml up -d
+# See langfuse/README.md.
+services:
+  langfuse-web:
+    ports: !override
+      - 3100:3000
+    environment:
+      NEXTAUTH_URL: http://localhost:3100
+  langfuse-worker:
+    environment:
+      NEXTAUTH_URL: http://localhost:3100
+  redis:
+    ports: !reset []

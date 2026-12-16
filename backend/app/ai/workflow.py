@@ -11,6 +11,7 @@ from typing import Any
 from langgraph.types import Command
 from sqlalchemy import text
 
+from app.ai import tracing
 from app.ai.checkpoint import postgres_saver, thread_config
 from app.ai.same_problem import link
 from app.ai.graph import complaint_graph, run_graph
@@ -99,15 +100,26 @@ def process_complaint(complaint_id: int, complaint_text: str, logged_by_staff: b
     A complaint logged by staff (phone, counter) has no Telegram chat to auto-reply to, so route A becomes a
     staff ticket: the staff member reads the house-rule answer to the person instead.
     """
-    try:
-        state = run_graph(complaint_id, complaint_text)
-    except Exception as error:  # noqa: BLE001
-        print(f"AI workflow failed for complaint {complaint_id}: {type(error).__name__}. Sent to staff.")
-        state = fallback_state(complaint_text)
-    if logged_by_staff and state.get("route") == "auto_reply":
-        state = {**state, "route": "staff", "status": "open",
-                 "route_reasons": [*state.get("route_reasons", []), "logged_by_staff"]}
-    return save_result(complaint_id, state)
+    ticket = f"FF-{complaint_id:06d}"
+    with tracing.trace(ticket, ticket=ticket, tags=["complaint", "staff-logged" if logged_by_staff else "telegram"]) as run:
+        try:
+            state = run_graph(complaint_id, complaint_text)
+        except Exception as error:  # noqa: BLE001
+            print(f"AI workflow failed for complaint {complaint_id}: {type(error).__name__}. Sent to staff.")
+            state = fallback_state(complaint_text)
+        if logged_by_staff and state.get("route") == "auto_reply":
+            state = {**state, "route": "staff", "status": "open",
+                     "route_reasons": [*state.get("route_reasons", []), "logged_by_staff"]}
+        saved = save_result(complaint_id, state)
+        run.done(output=decided(saved))
+    return saved
+
+
+def decided(state: dict[str, Any]) -> dict[str, Any]:
+    """What the code decided, for the trace (no complaint text, no resident details)."""
+    keys = ("ai_ok", "complaint_type", "ai_urgency", "urgency", "emergency_rules_matched", "location", "request_type",
+            "suggested_route", "route", "route_reasons", "status", "same_as")
+    return {key: state.get(key) for key in keys if state.get(key) is not None}
 
 
 class DecisionError(Exception):

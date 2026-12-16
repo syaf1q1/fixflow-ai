@@ -7,6 +7,7 @@ Written once, when staff first open the application; if the AI fails, staff simp
 
 from sqlalchemy import text
 
+from app.ai import tracing
 from app.ai.llm import call_structured, load_prompt, remove_tags
 from app.ai.schemas import RenovationSummary
 from app.db import get_engine
@@ -56,7 +57,8 @@ def summarise(application_id: int) -> str | None:
         days=(row["end_date"] - row["start_date"]).days + 1,
         workers=row["workers"],
     )
-    answer = call_structured(STEP, prompt, RenovationSummary)
+    with tracing.trace(f"Renovation {application_id}", tags=["renovation"]):
+        answer = call_structured(STEP, prompt, RenovationSummary)
     if answer is None:
         return None
     summary = format_summary(answer, set(rules))
