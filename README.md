@@ -152,6 +152,10 @@ npm run dev
 ```
 
 Open http://localhost:3000 and log in with a test account below.
+If the terminal says the website runs on **3001** (because something else, such as Langfuse, already uses 3000),
+stop that program and start `npm run dev` again: the email buttons open http://localhost:3000.
+One browser keeps one login for all its tabs. To be staff and a contractor at the same time, use a private window
+for one of them. An older tab that sees another login reloads itself for the new user when you go back to it.
 
 **6. Tests** (Anaconda Prompt, `fixflow` active, from `backend`):
 
