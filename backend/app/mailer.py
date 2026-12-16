@@ -51,6 +51,20 @@ def send_verification_email(to: str, link: str) -> None:
     )
 
 
+def send_password_reset_email(to: str, link: str) -> None:
+    """Forgot password (FR-31). Sent only to the account's own email, never shown on the website."""
+    send_email(
+        to,
+        "FixFlow AI: reset your password",
+        "Hello,\n\n"
+        "Someone asked to reset the password of your FixFlow AI account.\n"
+        "Open this link to choose a new password (it works once, for 30 minutes):\n\n"
+        f"{link}\n\n"
+        "If you did not ask for this, ignore this email: your password stays the same.\n\n"
+        "FixFlow AI - Residensi Contoh management office (demo project, mock data)\n",
+    )
+
+
 # Reserved names (RFC 2606 / 6761) that can never receive mail. The demo logins use them (e.g. @fixflow.test).
 RESERVED_DOMAINS = (".test", ".example", ".invalid", ".localhost")
 

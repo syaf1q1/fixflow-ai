@@ -1,28 +1,36 @@
-"""Staff and contractor login for the website (FR-20, NFR-02).
+"""Staff and contractor login for the website (FR-20, NFR-02), and forgot password (FR-31).
 
 Failed logins return a JSONResponse instead of raising an error: raising would roll back the database
 transaction, and the failed-login counter and audit row must be saved.
 """
 
+import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
+from app.account_links import RESET_MINUTES, new_account_link
 from app.audit import audit
 from app.config import load_settings
 from app.db import get_db
 from app.deps import CurrentUser, current_user
+from app.mailer import can_deliver, send_password_reset_email
+from app.ratelimit import reset_request_allowed
 from app.security.lockout import LOCK_MINUTES, after_failed_login, is_locked
 from app.security.passwords import DUMMY_HASH, hash_password, password_problem, verify_password
 from app.security.tokens import SESSION_COOKIE, create_session_token, hash_link_token
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 WRONG_LOGIN = "Wrong email or password."
 LOCKED = f"Too many wrong tries. This account is locked for {LOCK_MINUTES} minutes."
+# The same answer whether or not the email has an account, so the page cannot be used to find accounts.
+RESET_SENT = (f"If this email has a FixFlow account, a link to reset the password is on its way. "
+              f"It works once, for {RESET_MINUTES} minutes. Check your spam folder too.")
 
 
 class LoginIn(BaseModel):
@@ -33,6 +41,14 @@ class LoginIn(BaseModel):
 class VerifyIn(BaseModel):
     token: str = Field(min_length=20, max_length=100)
     password: str = Field(min_length=1, max_length=128)
+
+
+class ForgotIn(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+
+class MessageOut(BaseModel):
+    detail: str
 
 
 class UserOut(BaseModel):
@@ -122,7 +138,11 @@ def verify_email(body: VerifyIn, conn: Connection = Depends(get_db)) -> None:
         {"h": hash_link_token(body.token)},
     ).mappings().first()
     if row is None:
-        raise HTTPException(status_code=400, detail="This link is wrong, already used or expired. Ask the admin for a new one.")
+        raise HTTPException(
+            status_code=400,
+            detail="This link is wrong, already used or expired. Use \"Forgot password?\" on the login page "
+                   "for a new one, or ask the admin.",
+        )
     conn.execute(text("UPDATE email_verifications SET used_at = now() WHERE id = :id"), {"id": row["id"]})
     conn.execute(
         text(
@@ -132,3 +152,32 @@ def verify_email(body: VerifyIn, conn: Connection = Depends(get_db)) -> None:
         {"p": hash_password(body.password), "id": row["user_id"]},
     )
     audit(conn, row["role"], row["user_id"], "email_verified", f"staff_user:{row['user_id']}")
+
+
+def _send_reset(to: str, link: str) -> None:
+    """Runs after the answer, so the answer takes the same time whether or not the account exists."""
+    try:
+        send_password_reset_email(to, link)
+    except Exception as error:  # noqa: BLE001 - SMTP down or wrong settings: the person can simply ask again
+        logger.warning("Password reset email not sent: %s", type(error).__name__)
+
+
+@router.post("/forgot-password", response_model=MessageOut)
+def forgot_password(body: ForgotIn, background: BackgroundTasks, conn: Connection = Depends(get_db)) -> MessageOut:
+    """Emails a one-time link (30 minutes) to choose a new password. Always gives the same answer."""
+    email = body.email.strip().lower()
+    allowed = reset_request_allowed(email)  # counted for every address, known or not
+    row = conn.execute(
+        text("SELECT id, role FROM staff_users WHERE email = :e"), {"e": email}
+    ).mappings().first()
+    if row is None:
+        audit(conn, "system", None, "password_reset_unknown_email")
+        return MessageOut(detail=RESET_SENT)
+    target = f"staff_user:{row['id']}"
+    if not allowed or not can_deliver(email):
+        audit(conn, row["role"], row["id"], "password_reset_refused", target)  # hourly limit, or a .test address
+        return MessageOut(detail=RESET_SENT)
+    link = new_account_link(conn, row["id"], RESET_MINUTES, reset=True)
+    background.add_task(_send_reset, email, link)
+    audit(conn, row["role"], row["id"], "password_reset_requested", target)
+    return MessageOut(detail=RESET_SENT)

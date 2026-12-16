@@ -9,7 +9,8 @@ What it adds:
   data/registration_codes.local.csv (ignored by Git), like the printed slips the office hands to owners.
 - the JMB contractor panel from data/contractor_panel.csv
 - test website accounts (already verified), all with the password in SEED_DEMO_PASSWORD from .env:
-    admin@fixflow.test (admin), staff@fixflow.test (staff), and one contractor login per panel company
+    admin@fixflow.test (admin), staff@fixflow.test (staff), and one contractor login per panel company.
+  With DEMO_INBOX set in .env they use your own inbox instead, e.g. yourname+admin@gmail.com (app/demo_emails.py).
 """
 
 import csv
@@ -21,6 +22,7 @@ from pathlib import Path
 from sqlalchemy import Connection, text
 
 from app.db import get_engine
+from app.demo_emails import demo_inbox, inbox_address, plan, switch
 from app.security.codes import hash_code, new_code
 from app.security.passwords import hash_password, password_problem
 
@@ -77,8 +79,7 @@ def seed_codes(conn: Connection) -> int:
 
 
 def seed_companies(conn: Connection) -> list[dict[str, str]]:
-    with (DATA_DIR / "contractor_panel.csv").open(encoding="utf-8") as f:
-        companies = list(csv.DictReader(f))
+    companies = read_panel()
     for company in companies:
         conn.execute(
             text(
@@ -90,10 +91,24 @@ def seed_companies(conn: Connection) -> list[dict[str, str]]:
     return companies
 
 
+def read_panel() -> list[dict[str, str]]:
+    with (DATA_DIR / "contractor_panel.csv").open(encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def demo_logins() -> list[str]:
+    """The original test account emails (@fixflow.test), admin and staff first."""
+    return [email for email, _ in STAFF_ACCOUNTS] + [c["login_email"] for c in read_panel()]
+
+
 def seed_accounts(conn: Connection, companies: list[dict[str, str]], password: str) -> int:
     """Test accounts are reset on every run: verified, unlocked, password from SEED_DEMO_PASSWORD."""
     accounts = [(email, role, None) for email, role in STAFF_ACCOUNTS]
     accounts += [(c["login_email"], "contractor", c["name"]) for c in companies]
+    inbox = demo_inbox()
+    if inbox:  # move existing @fixflow.test accounts first, so the seed never makes a second copy of them
+        switch(conn, plan([email for email, _, _ in accounts], inbox))
+        accounts = [(inbox_address(email, inbox), role, company) for email, role, company in accounts]
     for email, role, company_name in accounts:
         company_id = None
         if company_name:
@@ -125,7 +140,8 @@ def main() -> None:
     print(f"Units: {units}")
     print(f"New registration codes: {codes}" + (f" (written to {CODES_FILE})" if codes else ""))
     print(f"Contractor panel companies: {len(companies)}")
-    print(f"Test accounts (verified, password = SEED_DEMO_PASSWORD): {accounts}")
+    where = " in DEMO_INBOX" if demo_inbox() else ""
+    print(f"Test accounts{where} (verified, password = SEED_DEMO_PASSWORD): {accounts}")
 
 
 if __name__ == "__main__":

@@ -164,6 +164,7 @@ dialog .page-head { margin-bottom: 16px; }
 .auth-content :is(button, input) { min-height: 46px; font-size: 15px; }
 .auth-content .error, .auth-content .ok { margin: 14px 0; }
 .auth-content .form .error { margin: 0; }
+.auth-switch { margin: 18px 0 0; font-size: 14px; text-align: center; }
 
 /* Lists, ticket information and job cards */
 .tabs { display: flex; flex-wrap: wrap; gap: 0 clamp(14px, 2.6vw, 34px); padding: 0 var(--space); border-bottom: 1px solid var(--line); }

@@ -4,7 +4,7 @@
 
 | Area | Result |
 |---|---|
-| Automated tests (`pytest -q`) | **244 passed**, 0 failed (15 Dec 2026) |
+| Automated tests (`pytest -q`) | **262 passed**, 0 failed (16 Dec 2026) |
 | End-to-end stories (fake AI) | 6/6: routes A, B with contractor, C, emergency, renovation permit, audit log |
 | AI: emergencies caught | **6/6 (100%)**, 0 false emergencies |
 | AI: wrong auto-replies | **0** of 35 |
@@ -32,6 +32,9 @@ is not running; their test accounts are deleted afterwards.
 | Changed, foreign-key or expired login tokens are refused | FR-20 | Passing |
 | Login cookie is httpOnly and SameSite=Strict | FR-20 | Passing (API) |
 | Unverified account cannot log in; email link works once; short password refused | FR-20 | Passing (API) |
+| Forgot password: same answer for unknown emails; link works once, for 30 minutes, newest link only; max 3 emails per hour; unlocks a locked account | FR-31, NFR-02 | Passing (API) |
+| Admin changes an email: old address stops working, new one must be verified; only admins; not their own; mail error keeps the old email | FR-31, NFR-01 | Passing (API) |
+| Demo inbox script: plus-addresses, never merges two accounts, can switch back | FR-31 | Passing |
 | Contractor cannot open staff or admin routes; staff cannot open admin or contractor routes | NFR-01 | Passing (API) |
 | Registration codes: readable format, matched however typed, only a hash stored | FR-01 | Passing |
 | Mailer: no login for Mailpit; real SMTP uses STARTTLS before login; never logs in without TLS | FR-20 | Passing |

@@ -55,5 +55,6 @@ onMounted(() => {
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <button type="submit" :disabled="busy">{{ busy ? 'Logging in…' : 'Log in' }}<FlowIcon name="right" /></button>
     </form>
+    <p class="auth-switch"><NuxtLink to="/forgot-password">Forgot password?</NuxtLink></p>
   </section>
 </template>

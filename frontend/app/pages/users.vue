@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Admin: website accounts (FR-20). A new account gets an email link to verify and choose a password,
-// so the admin never knows anyone's password. The backend checks the admin role on every request.
+// so the admin never knows anyone's password. "Edit email" (FR-31) sends the same kind of link to the new address;
+// the account cannot log in until it is opened. The backend checks the admin role on every request.
 import type { Role } from '~/composables/useAuth'
 
 definePageMeta({ roles: ['admin'] })
@@ -17,6 +18,7 @@ interface UserRow {
 interface Company { id: number, name: string, trade: string }
 
 const api = useApi()
+const { user: me } = useAuth()
 const users = ref<UserRow[]>([])
 const companies = ref<Company[]>([])
 const form = reactive({ email: '', role: 'staff' as Role, company_id: null as number | null })
@@ -25,6 +27,8 @@ const error = ref('')
 const busy = ref(false)
 const showInvite = ref(false)
 const isDev = import.meta.dev
+const editing = ref<number | null>(null)
+const newEmail = ref('')
 
 async function load() {
   try {
@@ -65,6 +69,29 @@ async function act(row: UserRow, action: 'resend' | 'unlock') {
     await load()
   } catch (e) {
     error.value = errorMessage(e, 'That did not work.')
+  }
+}
+
+function startEdit(row: UserRow) {
+  message.value = ''
+  error.value = ''
+  editing.value = row.id
+  newEmail.value = row.email
+}
+
+async function saveEmail(row: UserRow) {
+  message.value = ''
+  error.value = ''
+  busy.value = true
+  try {
+    const changed = await api<UserRow>(`/users/${row.id}/email`, { method: 'POST', body: { email: newEmail.value } })
+    message.value = `Email changed. ${changed.email} must open the link we sent before this account can log in again.`
+    editing.value = null
+    await load()
+  } catch (e) {
+    error.value = errorMessage(e, 'Could not change the email.')
+  } finally {
+    busy.value = false
   }
 }
 
@@ -112,7 +139,14 @@ onMounted(load)
         </thead>
         <tbody>
           <tr v-for="u in users" :key="u.id">
-            <td data-label="Email">{{ u.email }}</td>
+            <td data-label="Email">
+              <form v-if="editing === u.id" class="edit-email" @submit.prevent="saveEmail(u)">
+                <input v-model="newEmail" type="email" required maxlength="255" aria-label="New email" autocomplete="off">
+                <button type="submit" :disabled="busy">Save</button>
+                <button type="button" class="secondary" @click="editing = null">Cancel</button>
+              </form>
+              <template v-else>{{ u.email }}</template>
+            </td>
             <td data-label="Role"><span class="capitalize">{{ u.role }}</span></td>
             <td data-label="Company">{{ u.company ?? '–' }}</td>
             <td data-label="Verified">{{ u.email_verified ? 'Yes' : 'Not yet' }}</td>
@@ -120,6 +154,7 @@ onMounted(load)
             <td class="account-actions">
               <button v-if="!u.email_verified" class="secondary" type="button" @click="act(u, 'resend')">Resend link</button>
               <button v-if="u.locked" class="secondary" type="button" @click="act(u, 'unlock')">Unlock</button>
+              <button v-if="u.id !== me?.id && editing !== u.id" class="secondary" type="button" @click="startEdit(u)">Edit email</button>
             </td>
           </tr>
         </tbody>
@@ -133,4 +168,6 @@ onMounted(load)
 #invite :is(h2, p) { grid-column: 1/-1; }
 #invite button { justify-self: start; }
 .account-actions button { margin: 3px; }
+.edit-email { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.edit-email input { flex: 1 1 220px; min-width: 0; }
 </style>

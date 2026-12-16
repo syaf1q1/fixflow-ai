@@ -8,11 +8,14 @@ const profile = ref<HTMLDetailsElement>()
 const account = computed(() => user.value?.email.split('@')[0] ?? '')
 const roles = { staff: 'JMB staff', admin: 'JMB admin', contractor: 'Contractor' }
 const authPage = computed(() => !!route.meta.public)
+// The reset link reuses /verify-email, so name the tab after what the page shows.
+const pageTitle = computed(() => route.path === '/verify-email' && route.query.reset === '1'
+  ? 'Choose a new password' : titles[route.path] ?? 'Ticket details')
 const titles: Record<string, string> = {
   '/': 'Tickets', '/jobs': 'My jobs', '/renovations': 'Renovations', '/users': 'Accounts',
-  '/audit': 'Audit log', '/login': 'Log in', '/verify-email': 'Verify email',
+  '/audit': 'Audit log', '/login': 'Log in', '/verify-email': 'Verify email', '/forgot-password': 'Forgot password',
 }
-useHead(() => ({ title: (titles[route.path] ?? 'Ticket details') + ' · FixFlow AI' }))
+useHead(() => ({ title: pageTitle.value + ' · FixFlow AI' }))
 
 function hideProfile(event?: Event) {
   if (profile.value && (!event || !profile.value.contains(event.target as Node))) profile.value.open = false

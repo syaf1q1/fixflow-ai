@@ -58,6 +58,7 @@ Each requirement has an ID so tests and the demo can point to it. **Priority:** 
 | FR-28 | Staff can log a complaint that came by phone, at the counter or from the guardhouse (for when Telegram cannot be used). It gets a ticket number and the same AI and code rules, is not linked to a Telegram account, and the bot sends nothing about it. Added on Day 7. | S |
 | FR-29 | When staff assign a job, the contractor company's logins get an email (ticket, type, urgency, where, due time, but no resident details), and each job shows its due time, marked OVERDUE when late. For an emergency the office also phones the contractor. Added on Day 7. | S |
 | FR-30 | When residents report the same common-area problem, the AI joins the new report to the open ticket (code first finds open tickets of the same type from the last 48 hours). The resident gets that ticket's number and every update; staff see one ticket "reported by N"; staff can unlink a wrong match. Problems inside a unit are never joined. Added on Day 7. | S |
+| FR-31 | Forgot password: the login page emails a one-time link (30 minutes, at most 3 per hour per address) to choose a new password, with the same answer whether or not the email has an account. The admin can change an account's email; the new address must be verified before the account logs in again. The test accounts can be moved to addresses in one real inbox (`DEMO_INBOX`, `python -m app.demo_emails`). Added on Day 7. | S |
 
 ## 3. Non-functional requirements
 
