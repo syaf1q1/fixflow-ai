@@ -4,7 +4,7 @@
 
 | Area | Result |
 |---|---|
-| Automated tests (`pytest -q`) | **303 passed**, 0 failed (16 Dec 2026) |
+| Automated tests (`pytest -q`) | **309 passed**, 0 failed (16 Dec 2026) |
 | End-to-end stories (fake AI) | 6/6: routes A, B with contractor, C, emergency, renovation permit, audit log |
 | AI: emergencies caught | **6/6 (100%)**, 0 false emergencies |
 | AI: wrong auto-replies | **0** of 35 |
@@ -42,6 +42,7 @@ is not running; their test accounts are deleted afterwards.
 | Stats page: staff and admin only (contractor 403, no login 401); counts follow the period; closing time uses the target hours; contractor jobs and AI cost add up; no unit, Telegram id or complaint text in the answer; viewing is audited | FR-34, NFR-01, NFR-04 | Passing (unit + API) |
 | Langfuse tracing: off without keys or package; each AI call is a generation with the masked prompt, answer, tokens and cost; failures marked as errors; one trace per ticket whose output is the code's decision (no complaint text); a broken Langfuse never stops the AI. Also checked by hand on 16 Dec 2026 with a local Langfuse v4 and 3 real complaints | NFR-10, NFR-04 | Passing (fake Langfuse) |
 | Pages (improvement guide item 1): 201 demo tickets with the OLDEST one an open emergency – it is first on page 1, and every ticket appears exactly once across 9 pages in the same order as `queue_sort_key`; a page past the end still reports the total; board columns and the overdue / today shortcuts; jobs (open / finished), accounts, renovations and audit log pages; pages never widen access. Also checked in the browser on 16 Dec 2026 (board, expanded column, search, audit log, accounts, renovations, contractor jobs, phone width) | FR-35, NFR-01 | Passing (API + browser) |
+| Stats filters and CSV (improvement guide item 2): December + Block A + Electrical + High - the CSV holds more than one page of tickets and its count equals the page's total; every section follows the filters (closing by closing date, feedback by answer date); contractor and status filters; wrong dates refused; only staff can export; no unit, text or Telegram id in the CSV; spreadsheet formulas made plain text; exports audited. Browser check on 16 Dec 2026: 32 tickets on the page = 32 CSV rows; print rules loaded (the print window itself was not opened) | FR-36, NFR-01, NFR-04 | Passing (API + browser) |
 | Contractor cannot open staff or admin routes; staff cannot open admin or contractor routes | NFR-01 | Passing (API) |
 | Registration codes: readable format, matched however typed, only a hash stored | FR-01 | Passing |
 | Mailer: no login for Mailpit; real SMTP uses STARTTLS before login; never logs in without TLS | FR-20 | Passing |

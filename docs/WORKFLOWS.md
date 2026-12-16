@@ -161,6 +161,9 @@ The home page of the staff website (`frontend/app/pages/index.vue`).
 - **Stats** in the top bar (staff and admin): the last 7, 30 or 90 days in numbers – reports per day, by type,
   route, urgency and block; how many tickets were closed within the target time; what residents answered to
   "is it fixed?"; jobs per panel contractor; AI calls and cost. Counts only, no resident details.
+- Filters (FR-36): any date range, block, type, urgency, status and contractor. Every number follows them and says
+  which date it counts by. **Download CSV** gives every matching ticket for a management report; **Print / PDF**
+  prints the page with its charts.
 
 ### Ticket status
 

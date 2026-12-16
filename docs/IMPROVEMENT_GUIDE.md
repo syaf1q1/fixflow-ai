@@ -34,15 +34,17 @@ Ticket Board columns already have page controls. They only page through records 
 
 **Result** — Passing: `backend/tests/test_paging.py` (5 tests) and a browser check on 16 Dec 2026. See [TESTING.md](TESTING.md).
 
-### 2. Dashboard filters and exports · Partial
+### 2. Dashboard filters and exports · Done (16 Dec 2026, FR-36)
 
 **Stats** already includes 7, 30 and 90-day periods, charts, contractor performance, closure times, resident feedback and AI costs.
 
-- [ ] Add a custom date range, block, contractor, category, priority and status. Add a property selector in Phase 2.
-- [ ] Apply the same filters to totals, tables, charts and exports. Label whether each metric uses the report date or closure date.
-- [ ] Export all matching rows to CSV and download charts as PNG or PDF. Include the date range and selected filters. Keep personal details out of management summaries.
+- [x] Add a custom date range, block, contractor, category, priority and status. Add a property selector in Phase 2.
+- [x] Apply the same filters to totals, tables, charts and exports. Label whether each metric uses the report date or closure date.
+- [x] Export all matching rows to CSV and download charts as PNG or PDF. Include the date range and selected filters. Keep personal details out of management summaries. *(Charts: PDF through Print / PDF; a separate PNG download is not built.)*
 
 **Test** — Filter for December, Block A, Electrical and High. Check that the CSV includes results beyond page one and that its count matches the corresponding dashboard total.
+
+**Result** — Passing: `backend/tests/test_stats_filters.py` (6 tests) and a browser check on 16 Dec 2026 (32 tickets on the page, 32 rows in the CSV). See [TESTING.md](TESTING.md).
 
 ## B. Properties and staff
 

@@ -105,7 +105,7 @@ def test_only_staff_and_admin_can_see_stats(clients):
     assert clients["admin"].get("/stats", params={"days": 7}).status_code == 200
     assert clients["staff"].get("/stats", params={"days": 0}).status_code == 422
     with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM audit_log WHERE action = 'view_stats' AND target = 'stats:7d'")
+        assert conn.execute(text("SELECT count(*) FROM audit_log WHERE action = 'view_stats' AND target LIKE 'stats:%..%'")
                             ).scalar_one() >= 1
 
 
