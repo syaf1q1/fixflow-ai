@@ -88,6 +88,11 @@ CREATE TABLE complaints (
     approved_by        INT REFERENCES staff_users(id),
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     closed_at          TIMESTAMPTZ,
+    feedback           VARCHAR(10),          -- FR-33: the resident's answer after closing: fixed / not_fixed
+    feedback_at        TIMESTAMPTZ,
+    feedback_asked_at  TIMESTAMPTZ,          -- when the bot asked "is it fixed?" (answers count for 7 days)
+    reopened_count     INT NOT NULL DEFAULT 0,  -- times a resident said "not fixed" and the ticket reopened
+    CONSTRAINT complaints_feedback_check CHECK (feedback IN ('fixed', 'not_fixed')),
     CONSTRAINT complaints_who_check CHECK ((source = 'telegram' AND resident_id IS NOT NULL)
         OR (source <> 'telegram' AND resident_id IS NULL AND logged_by IS NOT NULL)),
     CONSTRAINT complaints_status_check CHECK (status IN ('new', 'not_sorted', 'auto_replied', 'open',
@@ -105,7 +110,7 @@ CREATE TABLE jobs (
     company_id      INT NOT NULL REFERENCES contractor_companies(id),
     assigned_by     INT NOT NULL REFERENCES staff_users(id),
     status          VARCHAR(20) NOT NULL DEFAULT 'assigned'
-        CHECK (status IN ('assigned', 'accepted', 'in_progress', 'done', 'verified')),
+        CHECK (status IN ('assigned', 'accepted', 'in_progress', 'done', 'verified', 'cancelled')),
     quote_rm        NUMERIC(10, 2),           -- above the limit -> needs approval before work starts
     quote_approved_by INT REFERENCES staff_users(id),
     contractor_note TEXT,

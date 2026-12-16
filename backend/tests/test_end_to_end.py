@@ -160,7 +160,7 @@ def test_route_a_rule_question_auto_reply_then_resident_asks_for_staff(world):
     staff.post(f"/complaints/{complaint_id}/message", json={"text": "The kids' pool closes at 8 pm."})
     assert phone[-1].endswith("The kids' pool closes at 8 pm.")
     assert staff.post(f"/complaints/{complaint_id}/close").status_code == 200
-    assert phone[-1] == MESSAGES["closed"].format(ticket=ticket)
+    assert phone[-1] == MESSAGES["closed"].format(ticket=ticket) + "\n\n" + MESSAGES["ask_feedback"]
     assert [e for e, _ in timeline(staff, complaint_id)] == [
         "created", "sorted", "routed", "auto_replied", "sent_to_staff", "staff_reply", "closed"]
     actions = audit_actions(f"complaint:{complaint_id}")
@@ -193,7 +193,7 @@ def test_route_b_common_area_repair_with_a_panel_contractor(world):
         MESSAGES["assigned"].format(ticket=ticket, company=COMPANY),
         MESSAGES["job_in_progress"].format(ticket=ticket, company=COMPANY),
         MESSAGES["job_done"].format(ticket=ticket, company=COMPANY),
-        MESSAGES["closed"].format(ticket=ticket) + "\n\nThank you for reporting.",
+        MESSAGES["closed"].format(ticket=ticket) + "\n\nThank you for reporting." + "\n\n" + MESSAGES["ask_feedback"],
     ]
     assert timeline(staff, complaint_id) == [
         ("created", "Resident"), ("sorted", "AI"), ("routed", "System"),  # code decides the route, not the AI

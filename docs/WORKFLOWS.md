@@ -25,6 +25,7 @@ Residents keep using the Telegram bot. Commands:
 | `/status` | See own tickets and their status |
 | `/renovate` | **New.** Apply for a private renovation by the owner's own contractor (Section 4.2) |
 | `/staff <ticket no>` | **New.** "This answer did not help, I want a person." Moves an auto-replied ticket to staff |
+| `1` / `2` | **New.** After a ticket is closed: "is it fixed?" `1` = yes; `2` (or `2 <what is wrong>`) = not fixed, which reopens the ticket for staff (7 days, at most 2 reopens) |
 
 Every message gets a ticket number, for example `FF-000123`, so the resident and the office talk about the same case.
 
@@ -158,13 +159,15 @@ The home page of the staff website (`frontend/app/pages/index.vue`).
 ```
 new ─► not_sorted ─┐
    ├─► auto_replied ──(/staff)──► open
-   ├─► open ─────────────────────► assigned ─► in_progress ─► done ─► closed
+   ├─► open ─────────────────────► assigned ─► in_progress ─► done ─► closed ─(resident: 2 = not fixed)─► open
    ├─► linked (joined to an open ticket with the same problem; closes with it) ─► closed
    └─► waiting_approval ─► approved ─► (assigned … if work is needed) ─► closed
                         └► rejected (reply sent with the reason)
 ```
 
 `closed` is set by staff after checking the work. The bot tells the resident at `assigned`, `done` and `closed`.
+With `closed` the bot asks "is it fixed?". `2` reopens the ticket (status `open`, new due time, "Reopened" on the
+board); a job that was not finished when the ticket closed is `cancelled`, so staff can send a contractor again.
 
 ---
 

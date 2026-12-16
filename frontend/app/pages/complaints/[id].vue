@@ -19,6 +19,9 @@ interface Ticket {
   overdue: boolean
   closed_at: string | null
   status: string
+  feedback: Feedback | null // FR-33: the resident's answer to "is it fixed?"
+  feedback_at: string | null
+  reopened: number
   same_as: { id: number, ticket: string } | null // FR-30: this report was joined to that ticket
   also_reported: { id: number, ticket: string, unit: string | null, source: string, created_at: string, text: string }[]
   ai: {
@@ -169,6 +172,7 @@ onBeforeUnmount(() => {
         <UrgencyBadge :level="ticket.ai.urgency" />
         <span class="chip" :class="'s-' + ticket.status">{{ STATUS_LABELS[ticket.status] ?? ticket.status }}</span>
         <span v-if="ticket.overdue" class="chip u-emergency">OVERDUE</span>
+        <span v-if="ticket.reopened && !['closed', 'rejected'].includes(ticket.status)" class="chip u-emergency">REOPENED</span>
         <span v-if="ticket.also_reported.length" class="chip reports">Reported by {{ ticket.also_reported.length + 1 }} residents</span>
       </header>
 
@@ -199,6 +203,14 @@ onBeforeUnmount(() => {
             <dt>Received</dt><dd>{{ malaysiaTime(ticket.created_at) }}</dd>
             <dt>Due</dt><dd :class="{ overdue: ticket.overdue }">{{ ticket.overdue ? 'OVERDUE – ' : '' }}{{ malaysiaTime(ticket.due_at) }}</dd>
             <dt v-if="ticket.closed_at">Closed</dt><dd v-if="ticket.closed_at">{{ malaysiaTime(ticket.closed_at) }}</dd>
+            <template v-if="ticket.feedback">
+              <dt>Resident feedback</dt>
+              <dd :class="'fb-' + ticket.feedback">{{ FEEDBACK_LABELS[ticket.feedback] }} ({{ malaysiaTime(ticket.feedback_at) }})</dd>
+            </template>
+            <template v-if="ticket.reopened">
+              <dt>Reopened</dt>
+              <dd class="fb-not_fixed">{{ ticket.reopened }}× – the resident said it was not fixed (see the timeline)</dd>
+            </template>
           </dl>
         </div>
 

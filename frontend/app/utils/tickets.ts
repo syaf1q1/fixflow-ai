@@ -20,11 +20,22 @@ export interface TicketRow {
   has_photo: boolean
   source: string
   reports: number // FR-30: residents who reported this same problem (1 = only this ticket)
+  feedback: Feedback | null // FR-33: the resident's answer after closing (null = no answer yet)
+  reopened: number // FR-33: times a resident said "not fixed" and the ticket opened again
   preview: string
+}
+
+export type Feedback = 'fixed' | 'not_fixed'
+
+export const FEEDBACK_LABELS: Record<Feedback, string> = {
+  fixed: '👍 Resident: fixed',
+  not_fixed: '👎 Resident: not fixed',
 }
 
 export interface Summary {
   open: number
+  fixed_30d: number // FR-33: "is it fixed?" answers in the last 30 days
+  answered_30d: number
   emergency: number
   waiting_approval: number
   overdue: number
@@ -52,6 +63,7 @@ export const JOB_LABELS: Record<string, string> = {
   in_progress: 'Work in progress',
   done: 'Done – waiting for staff check',
   verified: 'Checked and closed',
+  cancelled: 'Cancelled – ticket closed before the work was done',
 }
 
 export const ROUTE_LABELS: Record<string, string> = {

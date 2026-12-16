@@ -96,6 +96,10 @@ const groups = computed(() => columns
   .filter(column => !expanded.value || column.key === expanded.value)
   .map(column => ({
     ...column,
+    // FR-33: share of "is it fixed?" answers that said fixed, last 30 days
+    title: column.key === 'closed' && summary.value?.answered_30d
+      ? `Closed · 👍 ${Math.round(100 * summary.value.fixed_30d / summary.value.answered_30d)}% fixed`
+      : column.title,
     rows: column.key === 'closed' ? closedRows.value : results.value.filter(row => columnFor(row.status) === column.key),
   })))
 

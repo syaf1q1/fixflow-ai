@@ -55,7 +55,7 @@ DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected, linked
 
 _LIST_SQL = """
 SELECT c.id, c.created_at, c.sla_due_at, c.closed_at, c.urgency, c.complaint_type, c.location, c.route, c.status,
-       c.text, c.source, c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block,
+       c.text, c.source, c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block, c.feedback, c.reopened_count,
        (SELECT count(*) FROM complaints l WHERE l.same_as = c.id AND l.status = 'linked') AS also_reported,
        (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
         WHERE j.complaint_id = c.id ORDER BY j.id DESC LIMIT 1) AS company
@@ -142,6 +142,8 @@ def list_complaints(
             "has_photo": r.has_photo,
             "source": r.source,
             "reports": 1 + r.also_reported,  # FR-30: residents who reported this same problem
+            "feedback": r.feedback,  # FR-33: fixed / not_fixed / None (not answered)
+            "reopened": r.reopened_count,
             "preview": r.text[:80],
         }
         for r in rows
@@ -161,8 +163,15 @@ def summary(conn: Connection = Depends(get_db)) -> dict[str, int]:
         text("SELECT count(*) FROM complaints WHERE status = 'auto_replied' AND created_at >= :d"),
         {"d": start_of_day},
     ).scalar_one()
+    feedback = conn.execute(  # FR-33: answers to "is it fixed?" in the last 30 days (every answer counts)
+        text("SELECT count(*) FILTER (WHERE event = 'feedback_fixed') AS fixed, count(*) AS answered "
+             "FROM complaint_events WHERE event IN ('feedback_fixed', 'feedback_not_fixed') "
+             "AND created_at > now() - interval '30 days'")
+    ).one()
     return {
         "open": len(rows),
+        "fixed_30d": feedback.fixed,
+        "answered_30d": feedback.answered,
         "emergency": sum(r.urgency == "emergency" for r in rows),
         "waiting_approval": sum(r.status == "waiting_approval" for r in rows),
         "overdue": sum(is_overdue(r.created_at, r.urgency, r.status, now, r.sla_due_at) for r in rows),
@@ -293,6 +302,9 @@ def get_complaint(
         "overdue": is_overdue(row["created_at"], row["urgency"], row["status"], now, row["sla_due_at"]),
         "closed_at": row["closed_at"],
         "status": row["status"],
+        "feedback": row["feedback"],  # FR-33
+        "feedback_at": row["feedback_at"],
+        "reopened": row["reopened_count"],
         # FR-30: a report joined to another ticket points to it; a main ticket lists the joined reports.
         "same_as": ({"id": row["same_as"], "ticket": ticket_no(row["same_as"])}
                     if row["status"] == "linked" and row["same_as"] else None),
@@ -450,18 +462,21 @@ def _close(complaint_id: int, user: CurrentUser, note: str | None) -> Closed:
             raise HTTPException(status_code=409, detail=JOINED.format(main=ticket_no(row.same_as)))
         others = linked_chats(conn, complaint_id)  # read before the joined reports are closed below
         jobs = conn.execute(  # FR-32: the contractor hears that the job is closed ("thank you") or cancelled
-            text("SELECT company_id, status FROM jobs WHERE complaint_id = :c AND status <> 'verified'"),
+            text("SELECT company_id, status FROM jobs WHERE complaint_id = :c AND status NOT IN ('verified', 'cancelled')"),
             {"c": complaint_id},
         ).all()
         emails = [(address, job.status == "done") for job in jobs
                   for address in contractor_addresses(conn, job.company_id)]
         conn.execute(
-            text("UPDATE complaints SET status = 'closed', closed_at = now(), sla_due_at = NULL WHERE id = :c"),
+            # FR-33: the resident is asked "is it fixed?" (staff-logged tickets have no resident to ask)
+            text("UPDATE complaints SET status = 'closed', closed_at = now(), sla_due_at = NULL, feedback = NULL, "
+                 "feedback_at = NULL, feedback_asked_at = CASE WHEN resident_id IS NULL THEN NULL ELSE now() END "
+                 "WHERE id = :c"),
             {"c": complaint_id},
         )
         joined = conn.execute(  # FR-30: the joined reports close with their main ticket
-            text("UPDATE complaints SET status = 'closed', closed_at = now() WHERE same_as = :c AND status = 'linked' "
-                 "RETURNING id"),
+            text("UPDATE complaints SET status = 'closed', closed_at = now(), feedback = NULL, feedback_at = NULL, "
+                 "feedback_asked_at = now() WHERE same_as = :c AND status = 'linked' RETURNING id"),
             {"c": complaint_id},
         ).scalars().all()
         for report in joined:
@@ -470,8 +485,9 @@ def _close(complaint_id: int, user: CurrentUser, note: str | None) -> Closed:
                      "VALUES (:r, 'staff', :u, 'closed', :d)"),
                 {"r": report, "u": user.id, "d": f"Closed with {ticket_no(complaint_id)}"},
             )
-        conn.execute(
-            text("UPDATE jobs SET status = 'verified', updated_at = now() WHERE complaint_id = :c AND status = 'done'"),
+        conn.execute(  # done work is checked; unfinished work is cancelled, so a reopened ticket can get a new job
+            text("UPDATE jobs SET status = CASE WHEN status = 'done' THEN 'verified' ELSE 'cancelled' END, "
+                 "updated_at = now() WHERE complaint_id = :c AND status NOT IN ('verified', 'cancelled')"),
             {"c": complaint_id},
         )
         _record(conn, complaint_id, user, "closed", note)
@@ -487,7 +503,8 @@ async def close(complaint_id: int, background: BackgroundTasks, body: CloseIn | 
     note = ((body.note if body else None) or "").strip() or None
     closed = await run_in_threadpool(_close, complaint_id, user, note)
     ticket = ticket_no(complaint_id)
-    message = MESSAGES["closed"].format(ticket=ticket) + (f"\n\n{note}" if note else "")
+    message = MESSAGES["closed"].format(ticket=ticket) + (f"\n\n{note}" if note else "") + \
+        "\n\n" + MESSAGES["ask_feedback"]
     sent = await _tell_resident(closed.chat_id, message, ticket)
     for address, finished in closed.contractor_emails:
         background.add_task(send_quietly, send_job_closed_email, address, ticket=ticket, finished=finished)

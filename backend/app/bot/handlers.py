@@ -17,6 +17,7 @@ from app.audit import audit
 from app.bot.telegram_api import FileTooLarge, download_file, send_message, send_typing
 from app.config import load_settings
 from app.db import get_engine
+from app.feedback import parse_feedback, record_feedback
 from app.photos import delete_photo, image_type, save_photo
 from app.ratelimit import check_message, codes_blocked, record_wrong_code
 from app.renovation import check_renovation
@@ -82,6 +83,28 @@ MESSAGES = {
     ),
     "closed": (
         "Tiket {ticket} telah ditutup oleh pejabat pengurusan. / Ticket {ticket} has been closed by the management office."
+    ),
+    # FR-33: asked after "closed"; the answer is handled by app/feedback.py
+    "ask_feedback": (
+        "Adakah masalah ini sudah selesai? Balas 1 = Ya, selesai / 2 = Belum selesai.\n"
+        "Is the problem fixed? Reply 1 = Yes, fixed / 2 = Not fixed. "
+        "You can add what is wrong, e.g. \"2 air masih bocor\"."
+    ),
+    "feedback_fixed": (
+        "Terima kasih! Maklum balas anda untuk {ticket} telah direkodkan.\n"
+        "Thank you! Your feedback for {ticket} has been saved."
+    ),
+    "feedback_reopened": (
+        "Maaf, masalah belum selesai. {ticket} telah dibuka semula dan pejabat pengurusan akan menyusul.\n"
+        "Sorry it is not fixed. {ticket} has been reopened and the management office will follow up."
+    ),
+    "feedback_already_open": (
+        "{ticket} sudah dibuka semula. Anda akan menerima kemas kini di sini.\n"
+        "{ticket} is already open again. You will get the updates here."
+    ),
+    "feedback_limit": (
+        "Maaf, masalah {ticket} masih belum selesai. Pejabat pengurusan akan menghubungi anda.\n"
+        "Sorry, {ticket} is still not fixed. The management office will contact you."
     ),
     "auto_reply_footer": (
         "Bukan jawapan yang anda perlukan? Taip /staff {ticket}\n"
@@ -532,6 +555,12 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
         return MESSAGES["help"]
     if not message_text:
         return MESSAGES["text_only"]  # sticker, voice note, location...
+    answer = parse_feedback(message_text)  # FR-33: "1" / "2" after a ticket was closed
+    if answer is not None:
+        result = record_feedback(conn, resident["id"], *answer)
+        if result is not None:
+            outcome, ticket_id = result
+            return MESSAGES[f"feedback_{outcome}"].format(ticket=ticket_no(ticket_id))
 
     limit = load_settings().max_complaint_chars
     if len(message_text) > limit:

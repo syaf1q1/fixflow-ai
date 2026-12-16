@@ -32,7 +32,8 @@ contractor_only = require_roles("contractor")
 # Every route in this file is for JMB contractors only (checked on the server, NFR-01).
 router = APIRouter(prefix="/jobs", tags=["jobs"], dependencies=[Depends(contractor_only)])
 
-# The only steps a contractor may take, in this order. "verified" is set by staff when they close the ticket.
+# The only steps a contractor may take, in this order. Staff closing the ticket sets "verified" (the work was done)
+# or "cancelled" (closed before the work was done).
 NEXT_STEP = {"assigned": "accepted", "accepted": "in_progress", "in_progress": "done"}
 # What the ticket shows when the job moves on, and what the bot tells the resident.
 TICKET_STATUS = {"accepted": "assigned", "in_progress": "in_progress", "done": "done"}
@@ -48,7 +49,7 @@ JOIN complaints c ON c.id = j.complaint_id
 LEFT JOIN residents r ON r.id = c.resident_id
 LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id)
 WHERE j.company_id = :company
-ORDER BY (j.status IN ('done', 'verified')), j.id DESC
+ORDER BY (j.status IN ('done', 'verified', 'cancelled')), j.id DESC
 LIMIT 100
 """
 

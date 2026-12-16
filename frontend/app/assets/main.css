@@ -112,6 +112,8 @@ label { font-weight: 550; font-size: 14px; }
 .reports, .s-assigned, .s-auto_replied { --tone: var(--violet); }
 .s-closed, .s-rejected { --tone: var(--muted); }
 .overdue { color: var(--red); font-weight: 650; }
+.fb-fixed { color: #15803d; font-weight: 600; }      /* FR-33: the resident said it is fixed */
+.fb-not_fixed { color: var(--red); font-weight: 600; }
 .symbol { width: 42px; height: 42px; display: inline-grid; place-items: center; border-radius: 12px; flex: none; }
 .symbol .icon { width: 22px; height: 22px; }
 .empty { padding: 42px var(--space); text-align: center; color: var(--muted); }

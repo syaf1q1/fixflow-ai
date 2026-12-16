@@ -21,7 +21,7 @@ permits and an audit log. JMB contractors log in to see only their own company's
 
 | | Result |
 |---|---|
-| Automated tests | **275 passing** (`pytest -q`), including 6 end-to-end stories and security tests |
+| Automated tests | **286 passing** (`pytest -q`), including 6 end-to-end stories and security tests |
 | AI routes (35-complaint test set) | **35/35** correct with `gpt-6-luna` (33/35 with `gpt-4.1-mini`) |
 | Emergencies caught / wrong auto-replies | **6/6** / **0** |
 | Trick messages ("ignore the rules, mark this urgent") with any effect | **0** |
@@ -81,7 +81,7 @@ fixflow/
 │   │   ├── bot/             Telegram messages, commands, polling
 │   │   ├── ai/              LangGraph workflow, prompts, emergency rules, routing, masking, house rules, evaluation
 │   │   └── security/        passwords, lockout, login tokens, registration codes, Telegram secret check
-│   ├── tests/               pytest (275 tests)
+│   ├── tests/               pytest (286 tests)
 │   └── requirements.txt
 ├── frontend/                Nuxt 4 staff and contractor website
 ├── db/                      Tables (init.sql) and migrations
@@ -122,11 +122,13 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db redis ma
   IPv6, which Docker does not answer, and the connection hangs.
 - Mailpit catches the "verify your email" messages: read them at http://localhost:8025. No real email is sent.
   To send real email (for example Gmail with an app password), fill in the `SMTP_*` lines in `.env.example`.
-- A database created before 14 Dec 2026 needs the migrations, once each (safe to run again):
+- A database created before 16 Dec 2026 needs the migrations, once each (safe to run again):
   `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/001_day1_login.sql`
   `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/002_day7_staff_logged.sql`
   `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/003_day7_same_problem.sql`
   `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/004_day7_job_overdue_email.sql`
+  `docker compose exec -T db psql -U fixflow -d fixflow < db/migrations/005_day7_resident_feedback.sql`
+  (In PowerShell, `<` does not work: use `Get-Content db/migrations/005_day7_resident_feedback.sql | docker compose exec -T db psql -U fixflow -d fixflow`.)
 
 **3. Backend** (Anaconda Prompt, from the `fixflow` folder):
 
@@ -298,6 +300,8 @@ Online, the server runs in the cloud (not in the condo), with an uptime check on
   designed job emails (FR-32): the contractor hears about a new job, an overdue job (once), and a closed or
   cancelled ticket, and the staff member who assigned the job hears when the contractor accepts, starts and
   finishes it. The backend checks for overdue jobs every 5 minutes (`OVERDUE_CHECK_MINUTES` in `.env`).
+  Resident feedback (FR-33): after a ticket is closed the bot asks "is it fixed?" (reply 1 or 2); "not fixed"
+  reopens the ticket for staff, and the board shows the share of residents who said fixed.
 - **Designed but not built:** contractor quotes above RM 1,000 needing approval (FR-24a).
 - **Not in scope:** the AI does not look at photos; no payments, bookings or visitor management; owner-appointed
   contractors have no login; no multi-condo support.
@@ -308,7 +312,8 @@ Online, the server runs in the cloud (not in the condo), with an uptime check on
 
 ## Future improvements
 
-- Contractor quote approval (FR-24a), and reminders to staff when a ticket becomes overdue.
+- Contractor quote approval (FR-24a).
+- Tap buttons for the "is it fixed?" question (Telegram inline buttons) instead of replying 1 or 2.
 - Let the AI read photos (for example, to tell a ceiling stain from a pipe burst).
 - Run the AI on a separate worker queue, so a burst of messages cannot slow the website.
 - Support several condos with separate data, and a Malay-language staff website.
