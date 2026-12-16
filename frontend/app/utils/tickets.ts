@@ -6,6 +6,7 @@ export interface TicketRow {
   id: number
   ticket: string
   created_at: string
+  closed_at: string | null // set once staff close it (or the approval is rejected)
   due_at: string | null
   overdue: boolean
   urgency: Urgency | null

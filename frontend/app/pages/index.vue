@@ -18,6 +18,9 @@ const api = useApi()
 const tab = ref<Tab>('active')
 const filters = reactive({ urgency: '', type: '', block: '', status: '', q: '' })
 const rows = ref<TicketRow[]>([])
+// The board's fourth column: the latest closed tickets, newest first (the Closed list in Filters has them all).
+const CLOSED_ON_BOARD = 20
+const closedRows = ref<TicketRow[]>([])
 const summary = useState<Summary | null>('ticketSummary', () => null)
 const error = ref('')
 const loading = ref(false)
@@ -78,11 +81,12 @@ const columns = [
   { key: 'open', title: 'Open', color: '#084bf1' },
   { key: 'progress', title: 'In progress', color: '#2268ee' },
   { key: 'approval', title: 'Needs approval', color: '#7439ed' },
+  { key: 'closed', title: 'Closed', color: '#16a34a' },
 ] as const
 type Column = typeof columns[number]['key']
 const expanded = ref<Column | null>(null)
 
-function columnFor(status: string): Column {
+function columnFor(status: string): Exclude<Column, 'closed'> {
   if (status === 'waiting_approval') return 'approval'
   if (['assigned', 'in_progress', 'done', 'approved'].includes(status)) return 'progress'
   return 'open'
@@ -90,7 +94,10 @@ function columnFor(status: string): Column {
 
 const groups = computed(() => columns
   .filter(column => !expanded.value || column.key === expanded.value)
-  .map(column => ({ ...column, rows: results.value.filter(row => columnFor(row.status) === column.key) })))
+  .map(column => ({
+    ...column,
+    rows: column.key === 'closed' ? closedRows.value : results.value.filter(row => columnFor(row.status) === column.key),
+  })))
 
 // A number search can include closed or joined tickets, regardless of the selected list.
 const listTitle = computed(() => {
@@ -114,13 +121,20 @@ async function load() {
     for (const [key, value] of Object.entries(filters)) {
       if (value.trim()) query[key] = value.trim()
     }
-    const [tickets, totals] = await Promise.all([
+    // Same block, type and urgency filters as the board, but only the latest closed tickets.
+    const closedQuery: Record<string, string> = { tab: 'closed', limit: String(CLOSED_ON_BOARD) }
+    for (const key of ['block', 'type', 'urgency'] as const) {
+      if (filters[key]) closedQuery[key] = filters[key]
+    }
+    const [tickets, totals, closed] = await Promise.all([
       api<TicketRow[]>('/complaints', { query }),
       api<Summary>('/complaints/summary'),
+      tab.value === 'active' ? api<TicketRow[]>('/complaints', { query: closedQuery }) : Promise.resolve([]),
     ])
     // An earlier search or scheduled refresh can finish after a newer filter change.
     if (request !== requestNumber) return
     rows.value = tickets
+    closedRows.value = closed
     summary.value = totals
     error.value = ''
     updatedAt.value = now.value = Date.now()
@@ -137,6 +151,7 @@ function search(delay = 0) {
   clearTimeout(searchTimer)
   expanded.value = null
   rows.value = []
+  closedRows.value = []
   updatedAt.value = null
   error.value = ''
   loading.value = true
@@ -375,9 +390,12 @@ onBeforeUnmount(() => {
 .filters label { flex: 1 1 135px; }
 .applied { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 14px; color: var(--blue); }
 .applied button { padding: 5px 10px; min-height: 34px; font-size: 13px; }
-.columns { display: grid; align-items: start; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(12px, 1.1vw, 18px); }
+.columns { display: grid; align-items: start; grid-template-columns: repeat(4,minmax(0,1fr)); gap: clamp(12px, 1.1vw, 18px); }
 .columns.focused { grid-template-columns: minmax(0,1fr); }
 dialog .buttons { justify-content: end; }
+@media (max-width: 1280px) {
+  .columns:not(.focused) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 1080px) {
   .metrics button > span { flex-wrap: wrap; gap: 3px 8px; }
   .metrics button > span > span { flex-basis: 100%; }

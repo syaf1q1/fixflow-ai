@@ -45,7 +45,7 @@ Each requirement has an ID so tests and the demo can point to it. **Priority:** 
 | ID | Requirement | Priority |
 |---|---|---|
 | FR-20 | Staff and contractors log in with email and password; new accounts must verify their email. | M |
-| FR-21 | **Monitoring screen:** counts (open, emergency, waiting approval, overdue, auto-replied today), tabs by route, filters, and a table sorted emergencies first, then overdue, then due time. | M |
+| FR-21 | **Monitoring screen:** counts (open, emergency, waiting approval, overdue, auto-replied today), tabs by route, filters, and a table sorted emergencies first, then overdue, then due time. The board shows four columns: Open, In progress, Needs approval and Closed (the latest 20 closed tickets, newest first; Filters → Closed lists them all). | M |
 | FR-21a | Each ticket has a due time from its urgency (emergency 1 h, high 24 h, normal 3 days, low 7 days); late tickets show as overdue. | M |
 | FR-21b | The ticket page shows the AI result, the final route with reasons, and a timeline of every event. | M |
 | FR-22 | Staff can see the AI suggestion, edit it, approve it or reject it. | M |

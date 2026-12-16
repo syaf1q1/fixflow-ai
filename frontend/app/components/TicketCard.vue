@@ -21,7 +21,11 @@ const status = computed(() => STATUS_LABELS[props.row.status] ?? props.row.statu
     <h3>{{ row.preview || row.ticket }}</h3>
     <div class="where">
       <span><FlowIcon name="pin" />{{ location }}</span>
-      <span v-if="row.due_at || row.overdue" class="deadline" :class="{ overdue: row.overdue }"
+      <span v-if="row.closed_at && ['closed', 'rejected'].includes(row.status)" class="deadline finished"
+            :title="malaysiaTime(row.closed_at)">
+        <FlowIcon name="check" />{{ row.status === 'rejected' ? 'Rejected' : 'Closed' }} {{ ageText(row.closed_at, now) }} ago
+      </span>
+      <span v-else-if="row.due_at || row.overdue" class="deadline" :class="{ overdue: row.overdue }"
             :title="malaysiaTime(row.due_at)">
         <FlowIcon name="clock" />{{ row.overdue ? 'Overdue' : dueText(row.due_at, false, now) }}
       </span>
@@ -68,6 +72,7 @@ h3 { font-size: clamp(18px, 1.5vw, 23px); line-height: 1.26; letter-spacing: -.0
 .where { justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; font-size: clamp(14px, 1.1vw, 17px); color: #20395d; }
 .where span { gap: 6px; }
 .deadline { white-space: nowrap; }
+.deadline.finished { color: #15803d; }
 .context { flex-wrap: wrap; gap: 3px 14px; overflow: hidden; color: var(--muted); font-size: 12.5px; }
 .context span { position: relative; }
 .context .icon { width: 14px; height: 14px; }

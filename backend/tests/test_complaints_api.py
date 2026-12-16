@@ -110,6 +110,26 @@ def test_tabs_and_filters(api):
     assert mine(client.get("/complaints?block=A").json(), ids) == []
 
 
+
+def test_closed_list_is_newest_closed_first_for_the_board_column(api):
+    client, add, _, _ = api
+    old_report = add("Closed today", status="closed", hours_ago=200)
+    new_report = add("Closed last week", status="closed", hours_ago=1)
+    open_one = add("Still open")
+    with get_engine().begin() as conn:
+        conn.execute(text("UPDATE complaints SET closed_at = now() - interval '1 minute' WHERE id = :c"),
+                     {"c": old_report})
+        conn.execute(text("UPDATE complaints SET closed_at = now() - interval '7 days' WHERE id = :c"),
+                     {"c": new_report})
+    ids = {old_report, new_report, open_one}
+    rows = client.get("/complaints?tab=closed").json()
+    assert mine(rows, ids) == [old_report, new_report]  # by closing time, not by report time
+    assert next(r for r in rows if r["id"] == old_report)["closed_at"] is not None
+    assert len(client.get("/complaints?tab=closed&limit=1").json()) == 1
+    assert client.get("/complaints?tab=closed&limit=0").status_code == 422
+    assert client.get("/complaints?tab=closed&limit=201").status_code == 422
+    assert next(r for r in client.get("/complaints").json() if r["id"] == open_one)["closed_at"] is None
+
 def test_search_by_ticket_number_or_words(api):
     client, add, _, _ = api
     light = add("Lampu koridor 100% rosak")

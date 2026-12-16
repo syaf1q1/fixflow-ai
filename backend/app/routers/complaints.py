@@ -54,8 +54,8 @@ _TICKET = re.compile(r"^\s*(?:FF-?)?0*(\d{1,9})\s*$", re.IGNORECASE)
 DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected, linked
 
 _LIST_SQL = """
-SELECT c.id, c.created_at, c.sla_due_at, c.urgency, c.complaint_type, c.location, c.route, c.status, c.text, c.source,
-       c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block,
+SELECT c.id, c.created_at, c.sla_due_at, c.closed_at, c.urgency, c.complaint_type, c.location, c.route, c.status,
+       c.text, c.source, c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block,
        (SELECT count(*) FROM complaints l WHERE l.same_as = c.id AND l.status = 'linked') AS also_reported,
        (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
         WHERE j.complaint_id = c.id ORDER BY j.id DESC LIMIT 1) AS company
@@ -63,7 +63,7 @@ FROM complaints c
 LEFT JOIN residents r ON r.id = c.resident_id
 LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id)  -- staff-logged tickets keep the unit themselves
 WHERE {where}
-ORDER BY c.created_at DESC
+ORDER BY {order}
 LIMIT :limit
 """
 
@@ -84,11 +84,13 @@ def list_complaints(
     type: ComplaintType | None = None,  # noqa: A002 - query name shown on the website
     block: Block | None = None,
     q: str | None = Query(default=None, max_length=100, description="Ticket number (FF-000123) or words"),
+    limit: int = Query(default=LIST_LIMIT, ge=1, le=LIST_LIMIT),
     conn: Connection = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    """The ticket queue: emergencies first, then overdue, then the soonest due time (app/sla.py)."""
+    """The ticket queue: emergencies first, then overdue, then the soonest due time (app/sla.py).
+    The Closed list is newest-closed first instead (the board's Closed column asks for the latest few with limit)."""
     where = ["true"]
-    params: dict[str, Any] = {"limit": LIST_LIMIT, "done": list(DONE_STATUSES)}
+    params: dict[str, Any] = {"limit": limit, "done": list(DONE_STATUSES)}
     number = _TICKET.match(q) if q else None
     if number:  # a ticket number finds the ticket in any tab (also a report joined to another ticket)
         pass
@@ -115,14 +117,18 @@ def list_complaints(
             where.append("position(lower(:words) in lower(c.text)) > 0")  # no LIKE: % and _ stay plain text
             params["words"] = q.strip()
 
-    rows = conn.execute(text(_LIST_SQL.format(where=" AND ".join(where))), params).all()
+    newest_closed = tab == "closed" and not number
+    order = "COALESCE(c.closed_at, c.created_at) DESC" if newest_closed else "c.created_at DESC"
+    rows = conn.execute(text(_LIST_SQL.format(where=" AND ".join(where), order=order)), params).all()
     now = _now()
-    rows = sorted(rows, key=lambda r: queue_sort_key(r.created_at, r.urgency, r.status, now, r.sla_due_at))
+    if not newest_closed:
+        rows = sorted(rows, key=lambda r: queue_sort_key(r.created_at, r.urgency, r.status, now, r.sla_due_at))
     return [
         {
             "id": r.id,
             "ticket": ticket_no(r.id),
             "created_at": r.created_at,
+            "closed_at": r.closed_at,
             "due_at": _due(r),
             "overdue": is_overdue(r.created_at, r.urgency, r.status, now, r.sla_due_at),
             "urgency": r.urgency,

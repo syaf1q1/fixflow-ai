@@ -4,7 +4,7 @@
 
 | Area | Result |
 |---|---|
-| Automated tests (`pytest -q`) | **274 passed**, 0 failed (16 Dec 2026) |
+| Automated tests (`pytest -q`) | **275 passed**, 0 failed (16 Dec 2026) |
 | End-to-end stories (fake AI) | 6/6: routes A, B with contractor, C, emergency, renovation permit, audit log |
 | AI: emergencies caught | **6/6 (100%)**, 0 false emergencies |
 | AI: wrong auto-replies | **0** of 35 |
@@ -42,6 +42,7 @@ is not running; their test accounts are deleted afterwards.
 | Registration codes: readable format, matched however typed, only a hash stored | FR-01 | Passing |
 | Mailer: no login for Mailpit; real SMTP uses STARTTLS before login; never logs in without TLS | FR-20 | Passing |
 | Staff ticket API: queue order, filters only accept known values, search treats `%` as text | FR-21, NFR-04 | Passing (API) |
+| Board Closed column: latest 20 closed tickets, newest closed first, with the closing time | FR-21 | Passing (API + browser) |
 | Waiting-approval tickets cannot be closed; closed tickets cannot change | FR-22 | Passing (API) |
 | Contractor sees only own company's jobs, never the resident's words; steps only in order | FR-24, NFR-01 | Passing (API) |
 | Assign refused for own-unit, finished or busy tickets and inactive companies | FR-23 | Passing (API) |
