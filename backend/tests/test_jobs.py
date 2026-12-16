@@ -151,7 +151,8 @@ def test_contractor_sees_only_own_jobs_and_no_resident_details(env):
     tickets = [j["ticket"] for j in jobs]
     assert ticket_no(mine) in tickets and ticket_no(theirs) not in tickets
     job = my_job(env["electric"], mine)
-    assert job["job_note"] == "Corridor light level 3 broken." and job["where"].startswith(UNIT)
+    assert job["job_note"] == "Corridor light level 3 broken."
+    assert job["where"] == "Block B – common area (see the job note)"  # the block only, never the resident's unit
     assert SECRET_WORDS not in str(jobs) and str(RESIDENT) not in str(jobs)
     # Another company's job looks like it does not exist.
     other_job = my_job(env["plumber"], theirs)["id"]

@@ -3,6 +3,7 @@
 - When staff assign a job, the company's verified contractor logins get an email (no resident details).
 - Each job shows the office's due time (from the urgency) and is marked overdue while still open.
 - A ticket logged by staff without a unit says "Common area", never "None (Block None)".
+- A common-area job shows only the block, never the reporting resident's unit (privacy).
 Uses the Docker database (skipped if it is down). Test logins, companies and tickets are removed afterwards.
 """
 
@@ -89,9 +90,13 @@ def new_ticket(staff, unit=None, urgency="high", hours_ago=0):
 
 
 def test_where_text():
-    assert where_text("A-12-03", "A", "common_area") == "A-12-03 (Block A) – common area"
+    assert where_text("A-12-03", "A", "common_area") == "Block A – common area (see the job note)"
+    assert "A-12-03" not in where_text("A-12-03", "A", "common_area")  # the reporter's home is not shown
     assert where_text("A-12-03", "A", "own_unit") == "A-12-03 (Block A)"
-    assert where_text(None, None, "common_area").startswith("Common area")
+    assert where_text("A-12-03", "A", None) == "A-12-03 (Block A)"
+    assert where_text(None, None, "common_area") == "Common area (see the job note)"
+    assert where_text(None, "B", None) == "Block B – common area (see the job note)"
+    assert where_text(None, None, "own_unit") == "No unit given"
     assert "None" not in where_text(None, None, None)
 
 
@@ -103,7 +108,7 @@ def test_assigning_emails_only_the_companys_verified_contractors(db):
     assert sorted(to for to, _ in db["emails"]) == ["lift1" + DOMAIN, "lift2" + DOMAIN]
     job = db["emails"][0][1]
     assert job["ticket"] == result.json()["ticket"] and job["urgency"] == "high" and job["job_type"] == "lift"
-    assert job["where"] == "A-12-03 (Block A) – common area"
+    assert job["where"] == "Block A – common area (see the job note)" and "A-12-03" not in str(job)
     assert "(Malaysia time)" in job["due"]
     everything = str(job)
     assert "Ahmad" not in everything and "012" not in everything  # no resident words in an email
@@ -131,7 +136,7 @@ def test_job_shows_where_and_due_time_and_overdue(db):
     jobs = {j["ticket"]: j for j in contractor.get("/jobs").json()}
     late_job, on_time_job = jobs[f"FF-{late:06d}"], jobs[f"FF-{on_time:06d}"]
     assert late_job["overdue"] is True and late_job["where"].startswith("Common area")
-    assert on_time_job["overdue"] is False and on_time_job["where"] == "B-03-02 (Block B) – common area"
+    assert on_time_job["overdue"] is False and on_time_job["where"] == "Block B – common area (see the job note)"
     assert on_time_job["due_at"] > on_time_job["reported_at"]
     for step, note in (("accepted", None), ("in_progress", None), ("done", "Reset the lift")):
         contractor.post(f"/jobs/{late_job['id']}/status", json={"status": step, "note": note})

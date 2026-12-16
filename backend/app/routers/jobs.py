@@ -57,11 +57,14 @@ OPEN_JOB_STATUSES = ("assigned", "accepted", "in_progress")
 
 
 def where_text(unit_no: str | None, block: str | None, location: str | None) -> str:
-    """Where the contractor must go. A ticket logged by staff may have no unit (a common-area report)."""
-    area = " – common area" if location == "common_area" else ""
+    """Where the contractor must go. A common-area job shows only the block: the unit is the reporting resident's
+    home, which the contractor does not need (privacy) and which is not where the problem is. The job note says
+    the exact place. A ticket logged by staff may have no unit at all."""
+    if location == "common_area" or (unit_no is None and location != "own_unit"):
+        return f"Block {block} – common area (see the job note)" if block else "Common area (see the job note)"
     if unit_no is None:
-        return "Common area (no unit given – see the job note)" if location != "own_unit" else "No unit given"
-    return f"{unit_no} (Block {block}){area}"
+        return "No unit given"
+    return f"{unit_no} (Block {block})"
 
 
 def _company(user: CurrentUser) -> int:

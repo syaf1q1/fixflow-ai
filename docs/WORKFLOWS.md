@@ -189,7 +189,7 @@ For: lifts, corridor lights, common pipes, pool, gates, cleaning, guarding.
 - The JMB panel lists each company, its trade (plumbing, electrical, lift, …) and whether it is active.
   Only admins add companies to the panel.
 - A contractor account is a website login with role `contractor`. It never sees resident names or phone numbers,
-  only the unit or area and the job note.
+  only the block (common-area jobs) and the job note.
 
 ### 4.2 Owner-appointed contractors (private unit)
 For: work inside a unit (repairs, renovation, kitchen, tiles, air-conditioning).
