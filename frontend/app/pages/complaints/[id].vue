@@ -22,6 +22,8 @@ interface Ticket {
   feedback: Feedback | null // FR-33: the resident's answer to "is it fixed?"
   feedback_at: string | null
   reopened: number
+  owner_id: number | null // FR-37: the responsible staff member
+  escalated_at: string | null
   same_as: { id: number, ticket: string } | null // FR-30: this report was joined to that ticket
   also_reported: { id: number, ticket: string, unit: string | null, source: string, created_at: string, text: string }[]
   ai: {
@@ -59,6 +61,30 @@ const companies = ref<Company[]>([])
 const assignTo = ref<number | null>(null)
 const assignNote = ref('')
 const jobPhotos = ref<Record<number, string>>({})
+// FR-37: the responsible staff member and escalation to the managers
+interface StaffAccount { id: number, email: string, role: string }
+const staffAccounts = ref<StaffAccount[]>([])
+const ownerId = ref<number | null>(null)
+const escalateReason = ref('')
+
+async function post(label: string, path: string, body: object) {
+  busy.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    const result = await api<{ emailed?: boolean }>(`/complaints/${id}/${path}`, { method: 'POST', body })
+    message.value = label + (result.emailed ? ' They were emailed.' : '')
+    escalateReason.value = ''
+    await load()
+  } catch (e) {
+    error.value = errorMessage(e, 'That did not work. Please try again.')
+  } finally {
+    busy.value = false
+  }
+}
+const saveOwner = () => post(ownerId.value ? 'Responsible staff saved.' : 'Nobody is responsible now.',
+  'owner', { staff_id: ownerId.value })
+const escalateNow = () => post('Escalated. The managers were emailed.', 'escalate', { reason: escalateReason.value })
 
 const finished = computed(() => ['closed', 'rejected'].includes(ticket.value?.status ?? ''))
 const waiting = computed(() => ticket.value?.status === 'waiting_approval')
@@ -77,6 +103,8 @@ const canAssign = computed(() => {
 async function load() {
   try {
     ticket.value = await api<Ticket>(`/complaints/${id}`)
+    ownerId.value = ticket.value.owner_id
+    if (!staffAccounts.value.length) staffAccounts.value = await api<StaffAccount[]>('/office/staff')
     if (waiting.value && !reply.value) reply.value = ticket.value.draft_reply ?? ''
     if (ticket.value.has_photo && !photoUrl.value) {
       // The photo is behind the staff login, so it is fetched with the cookie and shown from memory.
@@ -173,6 +201,7 @@ onBeforeUnmount(() => {
         <span class="chip" :class="'s-' + ticket.status">{{ STATUS_LABELS[ticket.status] ?? ticket.status }}</span>
         <span v-if="ticket.overdue" class="chip u-emergency">OVERDUE</span>
         <span v-if="ticket.reopened && !['closed', 'rejected'].includes(ticket.status)" class="chip u-emergency">REOPENED</span>
+        <span v-if="ticket.escalated_at && !finished" class="chip u-emergency">ESCALATED</span>
         <span v-if="ticket.also_reported.length" class="chip reports">Reported by {{ ticket.also_reported.length + 1 }} residents</span>
       </header>
 
@@ -198,7 +227,11 @@ onBeforeUnmount(() => {
           <p class="complaint-text">{{ ticket.text }}</p>
           <img v-if="photoUrl" :src="photoUrl" alt="Photo sent by the resident" class="photo">
           <dl class="facts">
-            <dt>Unit</dt><dd>{{ ticket.unit ? `${ticket.unit} (Block ${ticket.block})` : 'Common area / not given' }}</dd>
+            <dt>Unit</dt><dd>
+              <template v-if="ticket.unit">{{ ticket.unit }} (Block {{ ticket.block }}) ·
+                <NuxtLink :to="`/units?unit=${ticket.unit}`">unit history</NuxtLink></template>
+              <template v-else>Common area / not given</template>
+            </dd>
             <dt>Came by</dt><dd>{{ SOURCE_LABELS[ticket.source] ?? ticket.source }}<template v-if="ticket.logged_by"> – {{ ticket.logged_by }}</template></dd>
             <dt>Received</dt><dd>{{ malaysiaTime(ticket.created_at) }}</dd>
             <dt>Due</dt><dd :class="{ overdue: ticket.overdue }">{{ ticket.overdue ? 'OVERDUE – ' : '' }}{{ malaysiaTime(ticket.due_at) }}</dd>
@@ -280,6 +313,23 @@ onBeforeUnmount(() => {
         <p class="sent">{{ ticket.draft_reply }}</p>
       </div>
 
+      <div v-if="!finished && !linked" class="card action owner-card">
+        <h2><FlowIcon name="account" />Responsible staff and escalation</h2>
+        <p class="hint">One staff member follows this case up, also while a contractor works on it.</p>
+        <form class="inline" @submit.prevent="saveOwner">
+          <select v-model="ownerId" aria-label="Responsible staff">
+            <option :value="null">Nobody yet</option>
+            <option v-for="s in staffAccounts" :key="s.id" :value="s.id">{{ s.email }}{{ s.role === 'admin' ? ' (manager)' : '' }}</option>
+          </select>
+          <button type="submit" class="secondary" :disabled="busy || ownerId === ticket.owner_id">Save</button>
+        </form>
+        <form class="inline" @submit.prevent="escalateNow">
+          <input v-model="escalateReason" maxlength="500" placeholder="Why does a manager need to step in?" aria-label="Escalation reason">
+          <button type="submit" class="danger-button" :disabled="busy || escalateReason.trim().length < 3"><FlowIcon name="siren" />Escalate</button>
+        </form>
+        <p v-if="ticket.escalated_at" class="hint">Escalated {{ malaysiaTime(ticket.escalated_at) }} – see the timeline for who was told.</p>
+      </div>
+
       <form v-if="canAssign" class="card action" @submit.prevent="assign">
         <h2><FlowIcon name="briefcase" />Send a JMB panel contractor</h2>
         <p class="hint">Common-area work only. Companies for this type of problem are listed first (★).</p>
@@ -342,3 +392,8 @@ onBeforeUnmount(() => {
     </template>
   </section>
 </template>
+
+<style scoped>
+.owner-card .inline { display: flex; gap: 8px; flex-wrap: wrap; }
+.owner-card .inline > :first-child { flex: 1 1 260px; }
+</style>

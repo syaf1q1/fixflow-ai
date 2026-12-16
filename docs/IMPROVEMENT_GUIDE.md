@@ -73,23 +73,25 @@ Management company
 
 **Test** — Create the same unit number in two demo properties. A manager with access to both can switch between them. Staff assigned only to Residensi cannot open the other property's records, even with a direct link.
 
-### 4. Staff management and escalation · Partial
+### 4. Staff management and escalation · Mostly done (16 Dec 2026, FR-37)
 
 Admins can already invite staff and contractor accounts. Staff can assign contractors, and FixFlow sends job updates and overdue reminders.
 
 - [ ] Add property-level roles for managers and staff. Allow managers to add, transfer, deactivate or remove staff access while keeping the audit history.
-- [ ] Assign an internal staff member to each complaint. Show who is responsible while a contractor is working.
-- [ ] Let staff escalate a case manually. Set rules for unassigned or overdue work and record the reason, recipient and time in the timeline.
+- [x] Assign an internal staff member to each complaint. Show who is responsible while a contractor is working.
+- [x] Let staff escalate a case manually. Set rules for unassigned or overdue work and record the reason, recipient and time in the timeline.
 
 **Test** — Leave a demo ticket unassigned past its configured deadline. Confirm the responsible manager receives one escalation and can assign it to a staff member. Remove that person's property access and verify the change.
 
+**Result** — Passing except the last sentence: `backend/tests/test_office.py`. Property access (first bullet) needs multi-property (item 3); admins can already lock or change accounts on the Accounts page.
+
 ## C. Finance and billing
 
-### 5. Monthly maintenance fee collection · New
+### 5. Monthly maintenance fee collection · Done (16 Dec 2026, FR-40)
 
-- [ ] Generate a monthly invoice for each eligible unit. Track payments, receipts, partial payments, unpaid balances and overdue amounts (*tunggakan*).
-- [ ] Show a monthly dashboard with the amount billed, collected and outstanding. Add a chart showing paid, partially paid and unpaid units.
-- [ ] Export a collection report by property, block and month. Start with staff recording payments received. Online payment processing can be considered separately.
+- [x] Generate a monthly invoice for each eligible unit. Track payments, receipts, partial payments, unpaid balances and overdue amounts (*tunggakan*).
+- [x] Show a monthly dashboard with the amount billed, collected and outstanding. Add a chart showing paid, partially paid and unpaid units.
+- [x] Export a collection report by property, block and month. Start with staff recording payments received. Online payment processing can be considered separately.
 
 **Example for December 2026**
 
@@ -104,15 +106,19 @@ Admins can already invite staff and contractor accounts. Staff can assign contra
 
 **Test** — Record a payment of RM100 against one unpaid RM250 invoice. The unit should show **Partially paid**, its balance should be RM150 and the property balance should fall to RM7,400.
 
-### 6. Water bill management · New
+**Result** — Passing: `backend/tests/test_fees.py` (the exact example above).
 
-- [ ] Configure whether the JMB manages water bills for each property. Give condominiums and serviced apartments separate settings where needed.
-- [ ] Record the unit, meter, previous and current readings, billing period and applicable rates. Flag unexpected readings for review.
-- [ ] Calculate consumption and charges in code. Let staff verify the draft bill before issuing it and retain a history of corrections.
+### 6. Water bill management · Done for one property (16 Dec 2026, FR-43)
+
+- [x] Configure whether the JMB manages water bills for each property. Give condominiums and serviced apartments separate settings where needed.
+- [x] Record the unit, meter, previous and current readings, billing period and applicable rates. Flag unexpected readings for review.
+- [x] Calculate consumption and charges in code. Let staff verify the draft bill before issuing it and retain a history of corrections.
 
 **Test** — A meter reading rising from 120 to 135 m³ gives 15 m³ of consumption. Check the configured rate and verify a property with direct utility billing receives no JMB water invoice.
 
-### 7. Automated billing emails · Partial
+**Result** — Passing: `backend/tests/test_water.py` (15 m³ = RM 8.55 at the default rate; direct billing makes no bill).
+
+### 7. Automated billing emails · Done for one property (16 Dec 2026, FR-41)
 
 Reuse the existing email service. Billing reminders need their own schedule, balance checks and delivery history.
 
@@ -124,18 +130,20 @@ Reuse the existing email service. Billing reminders need their own schedule, bal
 | 29th at 8 AM | Email the remaining unpaid or partially paid balances |
 | Month-end | Send the collection summary to authorised management |
 
-- [ ] Configure the cutoff and reminder time per property. Handle short months by scheduling the follow-up for the day after the cutoff.
-- [ ] Recheck the balance before sending. Skip settled invoices, prevent duplicate reminders and record failed deliveries for retry.
+- [x] Configure the cutoff and reminder time per property. Handle short months by scheduling the follow-up for the day after the cutoff.
+- [x] Recheck the balance before sending. Skip settled invoices, prevent duplicate reminders and record failed deliveries for retry.
 
 **Test** — Use a test inbox. Settle one invoice before 8 AM and leave another partially paid. Run the reminder twice. Only the second account should receive one reminder for its remaining balance.
 
+**Result** — Passing: `backend/tests/test_fees.py`. Settings are for the one property until item 3; the month-end summary email is not built (the CSV report covers it).
+
 ## D. Maintenance and facilities
 
-### 8. Scheduled preventive maintenance · New
+### 8. Scheduled preventive maintenance · Done (16 Dec 2026, FR-39)
 
-- [ ] Register each facility or asset, its location, assigned contractor, checklist and next service date.
-- [ ] Create recurring jobs with reminders and due dates. Reuse **Accept job → Start work → Mark as done → Staff verification**.
-- [ ] Keep the service notes, completion photos, missed visits and next service date with the asset.
+- [x] Register each facility or asset, its location, assigned contractor, checklist and next service date.
+- [x] Create recurring jobs with reminders and due dates. Reuse **Accept job → Start work → Mark as done → Staff verification**.
+- [x] Keep the service notes, completion photos, missed visits and next service date with the asset.
 
 | Facility or task | Example interval | Example team |
 | --- | --- | --- |
@@ -148,13 +156,17 @@ Reuse the existing email service. Billing reminders need their own schedule, bal
 
 **Test** — Schedule a weekly pool job. Run the scheduler twice and confirm it creates one job for that date. Complete and verify the work, then check the service history and next visit.
 
-### 9. Facilities booking · New
+**Result** — Passing: `backend/tests/test_maintenance.py`.
 
-- [ ] Let each property enable facilities such as the pool, gym, BBQ area, multipurpose hall, badminton court and meeting room.
-- [ ] Show availability, operating hours, capacity, maintenance closures and approval requirements.
-- [ ] Let residents request or cancel a booking through Telegram. Let staff approve or reject requests on the website. Send the outcome and booking reference to the resident.
+### 9. Facilities booking · Done for one property (16 Dec 2026, FR-42)
+
+- [x] Let each property enable facilities such as the pool, gym, BBQ area, multipurpose hall, badminton court and meeting room.
+- [x] Show availability, operating hours, capacity, maintenance closures and approval requirements.
+- [x] Let residents request or cancel a booking through Telegram. Let staff approve or reject requests on the website. Send the outcome and booking reference to the resident.
 
 **Test** — Two residents request the same exclusive hall slot. Only one booking can be confirmed. After cancellation, the slot becomes available again unless it is blocked for maintenance.
+
+**Result** — Passing: `backend/tests/test_bookings.py` (residents use /book in Telegram; staff decide on the Bookings page).
 
 ## E. Residents and unit history
 
@@ -178,13 +190,13 @@ Admin selects property and unit
 
 **Test** — Complete a signup, try to reuse the link and check that it is rejected. Confirm a complaint from the linked Telegram account goes to the correct property and unit.
 
-### 11. Unit and complaint history · Partial
+### 11. Unit and complaint history · Done for one property (16 Dec 2026, FR-38)
 
 FixFlow already records a timeline on each ticket. A unit history would bring related tickets together for authorised staff.
 
-- [ ] Search by property, block and unit. Show previous complaints, repair notes, assigned companies, attachments, closure dates and reopened cases.
-- [ ] Distinguish the reporting unit from the actual fault location. Flag repeated problems for staff review.
-- [ ] Keep previous occupants' personal details and private messages out of a new resident's view.
+- [x] Search by property, block and unit. Show previous complaints, repair notes, assigned companies, attachments, closure dates and reopened cases. *(By unit; the property choice comes with item 3.)*
+- [x] Distinguish the reporting unit from the actual fault location. Flag repeated problems for staff review.
+- [x] Keep previous occupants' personal details and private messages out of a new resident's view. *(The history is staff-only and shows no names or messages.)*
 
 **Example history for a resident of unit A-01-03**
 

@@ -57,13 +57,14 @@ DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected, linked
 _LIST_SQL = """
 SELECT c.id, c.created_at, c.sla_due_at, c.closed_at, c.urgency, c.complaint_type, c.location, c.route, c.status,
        c.text, c.source, c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block, c.feedback, c.reopened_count,
-       count(*) OVER () AS total_count,
+       count(*) OVER () AS total_count, c.owner_id, c.escalated_at, own.email AS owner_email,
        (SELECT count(*) FROM complaints l WHERE l.same_as = c.id AND l.status = 'linked') AS also_reported,
        (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
         WHERE j.complaint_id = c.id ORDER BY j.id DESC LIMIT 1) AS company
 FROM complaints c
 LEFT JOIN residents r ON r.id = c.resident_id
 LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id)  -- staff-logged tickets keep the unit themselves
+LEFT JOIN staff_users own ON own.id = c.owner_id  -- FR-37: the responsible staff member
 WHERE {where}
 ORDER BY {order}
 LIMIT :limit OFFSET :offset
@@ -93,10 +94,12 @@ def list_complaints(
     q: str | None = Query(default=None, max_length=100, description="Ticket number (FF-000123) or words"),
     column: Column | None = None,
     extra: Extra | None = None,
+    mine: bool = False,
     limit: int = Query(default=LIST_LIMIT, ge=1, le=LIST_LIMIT),
     page: int | None = PageArg,
     page_size: int = SizeArg,
     conn: Connection = Depends(get_db),
+    user: CurrentUser = Depends(staff_only),
 ) -> Any:
     """The ticket queue: emergencies first, then overdue, then the soonest due time (app/sla.py), ticket id last.
     The Closed list is newest-closed first instead. The database filters and sorts ALL matching tickets before a
@@ -122,6 +125,9 @@ def list_complaints(
             field = "u.block" if name == "block" else f"c.{name}"
             where.append(f"{field} = :{name}")  # column names come from this fixed list, never from the user
             params[name] = value
+    if mine:  # FR-37: only the tickets I am responsible for
+        where.append("c.owner_id = :me")
+        params["me"] = user.id
     if column == "open":
         where.append("c.status <> ALL(:board_other)")
         params["board_other"] = [s for statuses in COLUMN_STATUSES.values() for s in statuses]
@@ -167,6 +173,8 @@ def list_complaints(
             "reports": 1 + r.also_reported,  # FR-30: residents who reported this same problem
             "feedback": r.feedback,  # FR-33: fixed / not_fixed / None (not answered)
             "reopened": r.reopened_count,
+            "owner": r.owner_email,  # FR-37
+            "escalated": r.escalated_at is not None and r.status not in DONE_STATUSES,
             "preview": r.text[:80],
         }
         for r in rows
@@ -326,6 +334,8 @@ def get_complaint(
         "overdue": is_overdue(row["created_at"], row["urgency"], row["status"], now, row["sla_due_at"]),
         "closed_at": row["closed_at"],
         "status": row["status"],
+        "owner_id": row["owner_id"],  # FR-37
+        "escalated_at": row["escalated_at"],
         "feedback": row["feedback"],  # FR-33
         "feedback_at": row["feedback_at"],
         "reopened": row["reopened_count"],

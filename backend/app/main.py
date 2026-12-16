@@ -11,7 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.ai.tracing import flush as flush_traces
 from app.config import load_settings
 from app.job_reminders import check_minutes, reminder_loop
-from app.routers import audit_log, auth, complaints, jobs, renovations, stats, telegram, users
+from app.routers import (audit_log, auth, bookings, complaints, fees, jobs, maintenance, office, renovations, stats, telegram,
+                         users, water)
 
 
 @asynccontextmanager
@@ -46,6 +47,11 @@ app.include_router(jobs.router)
 app.include_router(renovations.router)
 app.include_router(audit_log.router)
 app.include_router(stats.router)
+app.include_router(office.router)
+app.include_router(maintenance.router)
+app.include_router(fees.router)
+app.include_router(bookings.router)
+app.include_router(water.router)
 
 
 @app.get("/health")

@@ -22,6 +22,8 @@ export interface TicketRow {
   reports: number // FR-30: residents who reported this same problem (1 = only this ticket)
   feedback: Feedback | null // FR-33: the resident's answer after closing (null = no answer yet)
   reopened: number // FR-33: times a resident said "not fixed" and the ticket opened again
+  owner: string | null // FR-37: email of the responsible staff member
+  escalated: boolean // FR-37: the managers were told (overdue or by hand)
   preview: string
 }
 
@@ -84,6 +86,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   phone: 'Phone call (logged by staff)',
   walk_in: 'At the counter (logged by staff)',
   guardhouse: 'From the guardhouse (logged by staff)',
+  schedule: 'Scheduled maintenance (FR-39)',
 }
 
 export const LOCATION_LABELS: Record<string, string> = {

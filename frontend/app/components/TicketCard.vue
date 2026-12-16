@@ -40,6 +40,8 @@ const status = computed(() => STATUS_LABELS[props.row.status] ?? props.row.statu
       <span v-if="row.reopened && !['closed', 'rejected'].includes(row.status)" class="reopened">
         <FlowIcon name="history" /> Reopened{{ row.reopened > 1 ? ` ×${row.reopened}` : '' }}
       </span>
+      <span v-if="row.escalated" class="reopened"><FlowIcon name="siren" /> Escalated</span>
+      <span v-if="row.owner" class="owner" :title="`Responsible: ${row.owner}`"><FlowIcon name="account" /> {{ row.owner.split('@')[0].split('+').pop() }}</span>
       <span v-if="row.feedback && row.status === 'closed'" :class="'fb-' + row.feedback">{{ FEEDBACK_LABELS[row.feedback] }}</span>
       <span v-if="row.has_photo && (!showPhotos || photoFailed)"><FlowIcon name="photo" /> {{ photoFailed ? 'Photo unavailable' : 'Photo' }}</span>
     </div>
@@ -83,6 +85,7 @@ h3 { font-size: clamp(18px, 1.5vw, 23px); line-height: 1.26; letter-spacing: -.0
 .context span + span::before { content: '·'; position: absolute; left: -9px; }
 .context .reports { color: var(--violet); font-weight: 600; }
 .context .reopened { color: var(--red); font-weight: 600; }
+.context .owner { color: var(--blue); font-weight: 600; }
 img { width: 100%; aspect-ratio: 2.65; border-radius: 10px; object-fit: cover; margin-top: 2px; background: var(--soft); }
 @media (max-width: 1040px) {
   .reference { gap: 8px; }

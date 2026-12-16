@@ -17,7 +17,7 @@ const REFRESH_SECONDS = 30
 
 const api = useApi()
 const tab = ref<Tab>('active')
-const filters = reactive({ urgency: '', type: '', block: '', status: '', q: '' })
+const filters = reactive({ urgency: '', type: '', block: '', status: '', q: '', mine: '' })
 // One page per board column; the Closed column is newest-closed first. A filtered list uses `list` instead.
 const BOARD_SIZE = 5
 interface Lane { rows: TicketRow[], total: number, page: number, size: number }
@@ -69,7 +69,7 @@ const metrics: { key: keyof Summary, label: string, icon: string }[] = [
 const types = ['plumbing', 'electrical', 'lift', 'security', 'cleanliness', 'facilities', 'noise', 'renovation', 'other']
 const showFilters = ref(false)
 const extra = ref<'overdue' | 'today' | ''>('')
-const filterCount = computed(() => [filters.type, filters.urgency, filters.status, filters.block, extra.value, tab.value !== 'active'].filter(Boolean).length)
+const filterCount = computed(() => [filters.type, filters.urgency, filters.status, filters.block, filters.mine, extra.value, tab.value !== 'active'].filter(Boolean).length)
 const hasFilters = computed(() => Boolean(filterCount.value || filters.q))
 
 // Never change workflow status here. The server puts each ticket in its column and keeps the queue order.
@@ -103,6 +103,7 @@ watch(expanded, (key, before) => {
 // A number search can include closed or joined tickets, regardless of the selected list.
 const listTitle = computed(() => {
   if (filters.q.trim()) return 'Search results'
+  if (filters.mine) return 'My tickets'
   if (extra.value === 'overdue') return 'Overdue'
   if (extra.value === 'today') return 'Auto-replied today'
   if (filters.status) return STATUS_LABELS[filters.status] ?? filters.status
@@ -160,7 +161,7 @@ function search(delay = 0) {
 }
 
 function resetFilters() {
-  Object.assign(filters, { urgency: '', type: '', block: '', status: '', q: '' })
+  Object.assign(filters, { urgency: '', type: '', block: '', status: '', q: '', mine: '' })
   extra.value = ''
 }
 
@@ -261,6 +262,11 @@ onBeforeUnmount(() => {
           <select v-model="filters.status" @change="search()">
             <option value="">Any status</option>
             <option v-for="(label, value) in STATUS_LABELS" :key="value" :value="value">{{ label }}</option>
+          </select>
+        </label>
+        <label class="field">Responsible
+          <select v-model="filters.mine" @change="search()">
+            <option value="">Anyone</option><option value="true">Only my tickets</option>
           </select>
         </label>
         <button class="secondary" @click="clearFilters">Clear filters</button>

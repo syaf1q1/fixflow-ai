@@ -27,6 +27,16 @@ def no_real_job_emails(monkeypatch):
     # FR-32: closed / cancelled emails and the office's step emails (test_job_emails.py checks them)
     monkeypatch.setattr(complaints_router, "send_job_closed_email", lambda to, **job: None)
     monkeypatch.setattr(jobs_router, "send_job_step_email", lambda to, **job: None)
+    # FR-37: escalation and "you are responsible" emails (test_office.py captures them itself)
+    from app import escalation
+
+    monkeypatch.setattr(escalation, "send_email", lambda *args, **kwargs: None)
+    from app import maintenance  # FR-39: "new job" emails for scheduled visits
+
+    monkeypatch.setattr(maintenance, "send_new_job_email", lambda to, **job: None)
+    from app import fees  # FR-41: fee reminder emails (test_fees.py captures them itself)
+
+    monkeypatch.setattr(fees, "send_email", lambda *args, **kwargs: None)
 
 
 @pytest.fixture(autouse=True)

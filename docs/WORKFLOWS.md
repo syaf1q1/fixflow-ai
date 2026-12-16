@@ -24,6 +24,7 @@ Residents keep using the Telegram bot. Commands:
 | _(any text or photo)_ | Make a complaint or ask a question |
 | `/status` | See own tickets and their status |
 | `/renovate` | **New.** Apply for a private renovation by the owner's own contractor (Section 4.2) |
+| `/book`, `/bookings`, `/cancel BK-…` | **New (Day 8).** Book a facility (hall, BBQ, court, pool …), see and cancel your bookings (FR-42) |
 | `/staff <ticket no>` | **New.** "This answer did not help, I want a person." Moves an auto-replied ticket to staff |
 | `1` / `2` | **New.** After a ticket is closed: "is it fixed?" `1` = yes; `2` (or `2 <what is wrong>`) = not fixed, which reopens the ticket for staff (7 days, at most 2 reopens) |
 
@@ -156,6 +157,19 @@ The home page of the staff website (`frontend/app/pages/index.vue`).
 - Assign a contractor from the JMB panel, filtered by trade (route B, common area).
 - **Timeline:** every event with time and who did it (created, AI sorted, routed, approved, assigned, contractor
   updates, closed). Stored in `complaint_events`.
+
+### Responsible staff, escalation and unit history
+- On the ticket page staff choose the **responsible staff member** (emailed; shown on the board card; "Only my
+  tickets" filter) and can **escalate** with a reason. An open ticket past its due time is escalated once by itself.
+  The managers (admins) get an email; the timeline shows the reason, who was told and when (FR-37).
+- **Units** in the top bar: every ticket from one unit, with the place, who is responsible, the repair note and
+  repeated problems inside the unit (FR-38). "unit history" on a ticket page opens it for that unit.
+
+### Scheduled maintenance and fees
+- **Maintenance:** register an asset (what, where, contractor, checklist, every N days, first date). On the date a
+  ticket with a job appears for the contractor (normal steps); staff close it after checking. History per asset (FR-39).
+- **Fees:** pick the month → Issue invoices → record payments as they come in; the tiles show billed, collected and
+  outstanding. Reminders go to each unit's billing email on the 25th and after the cutoff (FR-40, FR-41).
 
 ### Stats page
 - **Stats** in the top bar (staff and admin): the last 7, 30 or 90 days in numbers – reports per day, by type,

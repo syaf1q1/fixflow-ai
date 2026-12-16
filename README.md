@@ -21,7 +21,7 @@ permits and an audit log. JMB contractors log in to see only their own company's
 
 | | Result |
 |---|---|
-| Automated tests | **309 passing** (`pytest -q`), including 6 end-to-end stories and security tests |
+| Automated tests | **326 passing** (`pytest -q`), including 6 end-to-end stories and security tests |
 | AI routes (35-complaint test set) | **35/35** correct with `gpt-6-luna` (33/35 with `gpt-4.1-mini`) |
 | Emergencies caught / wrong auto-replies | **6/6** / **0** |
 | Trick messages ("ignore the rules, mark this urgent") with any effect | **0** |
@@ -82,7 +82,7 @@ fixflow/
 │   │   ├── ai/              LangGraph workflow, prompts, emergency rules, routing, masking, house rules, evaluation,
 │   │   │                    optional Langfuse tracing
 │   │   └── security/        passwords, lockout, login tokens, registration codes, Telegram secret check
-│   ├── tests/               pytest (309 tests)
+│   ├── tests/               pytest (326 tests)
 │   └── requirements.txt
 ├── frontend/                Nuxt 4 staff and contractor website
 ├── db/                      Tables (init.sql) and migrations
@@ -313,6 +313,9 @@ Online, the server runs in the cloud (not in the condo), with an uptime check on
   emergency is always first; the board, jobs, accounts, renovations and audit log show "Showing 21–40 of 247".
   Stats filters and exports (FR-36): any date range, block, type, urgency, status and contractor; a CSV of every
   matching ticket and a print / PDF view, with the period and filters shown.
+  Office tools (Day 8): responsible staff and escalation (FR-37), unit history (FR-38), scheduled preventive
+  maintenance (FR-39), maintenance fees with payments and a collection report (FR-40), fee reminders (FR-41) and
+  facility bookings through Telegram (FR-42) and water bills from meter readings (FR-43). They are in the Office menu.
 - **Designed but not built:** contractor quotes above RM 1,000 needing approval (FR-24a).
 - **Not in scope:** the AI does not look at photos; no payments, bookings or visitor management; owner-appointed
   contractors have no login; no multi-condo support.
@@ -328,10 +331,14 @@ The full plan, with a test for every item, is in [docs/IMPROVEMENT_GUIDE.md](doc
 | Phase | Improvements | Status |
 |---|---|---|
 | 1 | Server-side pages for every list (FR-35); Stats filters, CSV and PDF (FR-36) | **Done** – 16 Dec 2026, tests passing |
-| 2 | Several properties with separate data and a property switcher; property-level managers, a responsible staff member per ticket, escalation of unassigned or overdue work | Planned – first, because every later module must keep properties apart |
-| 3 | Resident invitations by email linked to Telegram; unit history (past tickets, repeat problems); voice notes (transcribed), video and several photos per complaint | Planned |
-| 4 | Scheduled preventive maintenance (pool, lift, gym …) reusing the contractor job flow; facility bookings through Telegram with staff approval | Planned |
-| 5 | Monthly maintenance-fee invoices and payments, water bills from meter readings, reminder emails with a payment cutoff | Planned – after Phase 2 |
+| 2 | Responsible staff member per ticket and escalation of overdue work (FR-37) | **Done** – 16 Dec 2026 |
+| 2 | Several properties with separate data and a property switcher; property-level managers | Planned – every later module must keep properties apart |
+| 3 | Unit history: past tickets, place, responsibility, repeat problems (FR-38) | **Done** – 16 Dec 2026 |
+| 3 | Resident invitations by email linked to Telegram; voice notes (transcribed), video and several photos per complaint | Planned |
+| 4 | Scheduled preventive maintenance (pool, lift, gym …) reusing the contractor job flow (FR-39) | **Done** – 16 Dec 2026 |
+| 4 | Facility bookings through Telegram (/book) with staff approval (FR-42) | **Done** for one property – 16 Dec 2026 |
+| 5 | Monthly maintenance-fee invoices and payments (FR-40); reminder emails with a payment cutoff (FR-41) | **Done** for one property – 16 Dec 2026 |
+| 5 | Water bills from meter readings, calculated in code, verified by staff (FR-43) | **Done** for one property – 16 Dec 2026 |
 
 Smaller ideas outside the guide:
 

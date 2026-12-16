@@ -257,3 +257,15 @@ dd { font-weight: 500; }
   .icon-button { width: 44px; }
   input, select, textarea, .auth-content input { min-height: 44px; font-size: 16px; }
 }
+
+/* Day 8: the Office menu in the top bar (Unit history, Scheduled maintenance, Maintenance fees) */
+.office-menu { position: relative; align-self: center; }
+.office-menu summary { display: flex; align-items: center; gap: 8px; list-style: none; font-size: clamp(14px, 1.23vw, 18px);
+  font-weight: 600; color: var(--ink); cursor: pointer; padding: 6px 0; }
+.office-menu summary::-webkit-details-marker { display: none; }
+.office-menu.current summary, .office-menu summary:hover { color: var(--accent); }
+.office-menu summary .icon { width: 22px; height: 22px; }
+.office-links { position: absolute; top: calc(100% + 8px); left: 0; right: auto; z-index: 20; display: grid; gap: 4px; min-width: 250px; padding: 8px; }
+.bar nav .office-links a { align-self: auto; font-size: 15px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--ink); font-weight: 550; }
+.bar nav .office-links a:hover, .bar nav .office-links a.router-link-exact-active { background: var(--tint); color: var(--accent); text-decoration: none; }
+.bar nav .office-links a::after { display: none; }

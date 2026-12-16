@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from app.ai.rules import find_emergencies
+from app import bookings
 from app.ai.workflow import process_complaint
 from app.audit import audit
 from app.bot.telegram_api import FileTooLarge, download_file, send_message, send_typing
@@ -176,8 +177,10 @@ MESSAGES = {
         "{ticket} is already with the office staff. Type /status to see its progress."
     ),
     "help": (
-        "Taip aduan anda dalam satu mesej. Arahan: /status (tiket anda), /staff FF-000123, /renovate\n"
-        "Type your complaint in one message. Commands: /status (your tickets), /staff FF-000123, /renovate"
+        "Taip aduan anda dalam satu mesej. Arahan: /status (tiket anda), /staff FF-000123, /renovate, "
+        "/book (tempah kemudahan), /bookings\n"
+        "Type your complaint in one message. Commands: /status (your tickets), /staff FF-000123, /renovate, "
+        "/book (book a facility), /bookings"
     ),
     "text_only": (
         "Sila taip aduan anda sebagai teks, atau hantar gambar dengan keterangan.\n"
@@ -548,6 +551,12 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
         return status_text(conn, resident)
     if message_text.startswith("/staff"):
         return send_to_staff(conn, resident, message_text)
+    if message_text.startswith("/bookings"):  # FR-42: facility bookings (app/bookings.py)
+        return bookings.my_bookings(conn, resident)
+    if message_text.startswith("/book"):
+        return bookings.handle_book(conn, resident, message_text, parse_date)
+    if message_text.startswith("/cancel"):
+        return bookings.cancel(conn, resident, message_text)
     form = renovation_form(message_text)
     if form is not None:
         return apply_renovation(conn, resident, form)

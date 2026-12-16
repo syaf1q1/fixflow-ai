@@ -18,6 +18,9 @@ from sqlalchemy import text
 from app.audit import audit
 from app.bot.handlers import MALAYSIA_TIME, ticket_no
 from app.db import get_engine
+from app.escalation import escalate_overdue
+from app.fees import run_reminders
+from app.maintenance import run_schedule
 from app.job_emails import (contractor_addresses, send_job_overdue_email, send_quietly, staff_address,
                             ticket_page)
 from app.routers.jobs import OPEN_JOB_STATUSES, where_text
@@ -81,6 +84,9 @@ async def reminder_loop(minutes: int) -> None:
     while True:
         try:
             await run_in_threadpool(send_overdue_reminders)
+            await run_in_threadpool(escalate_overdue)  # FR-37: overdue tickets go to the managers, once
+            await run_in_threadpool(run_schedule)  # FR-39: preventive maintenance visits that are due today
+            await run_in_threadpool(run_reminders)  # FR-41: maintenance-fee reminders that are due now
         except Exception as error:  # noqa: BLE001
             logger.warning("Overdue job check failed: %s", type(error).__name__)
         await asyncio.sleep(minutes * 60)
@@ -88,3 +94,6 @@ async def reminder_loop(minutes: int) -> None:
 
 if __name__ == "__main__":
     print(f"Overdue jobs found now: {send_overdue_reminders()}")
+    print(f"Tickets escalated now: {escalate_overdue()}")
+    print(f"Maintenance visits made now: {run_schedule()}")
+    print(f"Fee reminders now: {run_reminders()}")
