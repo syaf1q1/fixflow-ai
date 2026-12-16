@@ -25,6 +25,12 @@ export interface TicketRow {
   preview: string
 }
 
+/** One page of a server-side list (backend/app/paging.py). */
+export interface Paged<T> { items: T[], total: number, page: number, page_size: number }
+
+/** Rows per page in full lists; board columns show 5. */
+export const LIST_SIZES = [10, 25, 50, 100]
+
 export type Feedback = 'fixed' | 'not_fixed'
 
 export const FEEDBACK_LABELS: Record<Feedback, string> = {

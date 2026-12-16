@@ -20,6 +20,9 @@ interface Company { id: number, name: string, trade: string }
 const api = useApi()
 const { user: me } = useAuth()
 const users = ref<UserRow[]>([])
+// Server-side pages (backend/app/paging.py). Accounts by role, then email.
+const pager = reactive({ page: 1, size: 25, total: 0 })
+watch(() => [pager.page, pager.size].join(), () => load())
 const companies = ref<Company[]>([])
 const form = reactive({ email: '', role: 'staff' as Role, company_id: null as number | null })
 const message = ref('')
@@ -32,10 +35,13 @@ const newEmail = ref('')
 
 async function load() {
   try {
-    ;[users.value, companies.value] = await Promise.all([
-      api<UserRow[]>('/users'),
+    const [accounts, list] = await Promise.all([
+      api<Paged<UserRow>>('/users', { query: { page: pager.page, page_size: pager.size } }),
       api<Company[]>('/users/companies'),
     ])
+    users.value = accounts.items
+    pager.total = accounts.total
+    companies.value = list
   } catch (e) {
     error.value = errorMessage(e, 'Could not load the accounts.')
   }
@@ -159,6 +165,7 @@ onMounted(load)
           </tr>
         </tbody>
       </table>
+      <PageNav v-model:page="pager.page" v-model:page-size="pager.size" :total="pager.total" label="Accounts" :sizes="LIST_SIZES" />
     </div>
   </section>
 </template>

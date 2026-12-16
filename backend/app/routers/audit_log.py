@@ -11,6 +11,7 @@ from sqlalchemy import Connection, text
 
 from app.audit import audit
 from app.db import get_db
+from app.paging import PageArg, SizeArg, answer, window
 from app.deps import CurrentUser, require_roles
 
 admin_only = require_roles("admin")
@@ -22,14 +23,14 @@ _SQL = """
 SELECT a.id, a.created_at, a.actor_type, a.action, a.target,
        CASE WHEN a.actor_type = 'resident' THEN 'Resident ' || COALESCE(u.unit_no, '(unknown)')
             WHEN a.actor_type IN ('staff', 'contractor', 'admin') THEN COALESCE(s.email, 'deleted account')
-            ELSE 'System' END AS actor
+            ELSE 'System' END AS actor, count(*) OVER () AS total_count
 FROM audit_log a
 LEFT JOIN staff_users s ON a.actor_type IN ('staff', 'contractor', 'admin') AND s.id = a.actor_id
 LEFT JOIN residents r ON a.actor_type = 'resident' AND r.id = a.actor_id
 LEFT JOIN units u ON u.id = r.unit_id
 WHERE {where}
 ORDER BY a.id DESC
-LIMIT :limit
+LIMIT :limit OFFSET :offset
 """
 
 
@@ -39,15 +40,19 @@ def audit_log(
     action: str | None = Query(default=None, max_length=50, pattern=r"^[a-z_]+$"),
     target: str | None = Query(default=None, max_length=50, description="e.g. complaint:123 or renovation:8"),
     limit: int = Query(default=200, ge=1, le=500),
+    page: int | None = PageArg,
+    page_size: int = SizeArg,
     conn: Connection = Depends(get_db),
     user: CurrentUser = Depends(admin_only),
-) -> list[dict[str, Any]]:
-    """The newest rows first. Filters are passed to SQL as parameters (NFR-04)."""
-    where, params = ["true"], {"limit": limit}
+) -> Any:
+    """The newest rows first. Filters are passed to SQL as parameters (NFR-04). ?page: app/paging.py."""
+    where, params = ["true"], window(page, page_size, limit)
     for name, value in (("actor_type", actor_type), ("action", action), ("target", target)):
         if value:
             where.append(f"a.{name} = :{name}")  # column names come from this fixed list
             params[name] = value.strip()
-    rows = conn.execute(text(_SQL.format(where=" AND ".join(where))), params).mappings().all()
+    sql = _SQL.format(where=" AND ".join(where))
+    rows = conn.execute(text(sql), params).mappings().all()
     audit(conn, user.role, user.id, "view_audit_log")
-    return [dict(row) for row in rows]
+    items = [{k: v for k, v in row.items() if k != "total_count"} for row in rows]
+    return answer(conn, sql, params, rows, items, page, page_size)

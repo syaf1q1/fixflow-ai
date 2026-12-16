@@ -22,6 +22,7 @@ from app.audit import audit
 from app.bot.handlers import MESSAGES, renovation_no
 from app.bot.telegram_api import send_message
 from app.db import get_db, get_engine
+from app.paging import PageArg, SizeArg, answer, window
 from app.deps import CurrentUser, require_roles
 
 logger = logging.getLogger(__name__)
@@ -39,14 +40,16 @@ WORKING = ("approved", "in_progress")
 
 _LIST_SQL = """
 SELECT a.id, a.work_description, a.contractor_company, a.workers, a.start_date, a.end_date, a.code_problems,
-       a.ai_summary, a.status, a.permit_no, a.deposit_paid, a.created_at, u.unit_no, u.block, s.email AS reviewed_by
+       a.ai_summary, a.status, a.permit_no, a.deposit_paid, a.created_at, u.unit_no, u.block, s.email AS reviewed_by,
+       count(*) OVER () AS total_count
 FROM renovation_applications a
 JOIN units u ON u.id = a.unit_id
 LEFT JOIN staff_users s ON s.id = a.reviewed_by
 WHERE {where}
 ORDER BY (a.status = 'waiting_approval') DESC, a.start_date, a.id
-LIMIT 200
+LIMIT :limit OFFSET :offset
 """
+RENOVATIONS_LIMIT = 200
 
 
 def permit_no(application_id: int) -> str:
@@ -83,11 +86,13 @@ def _row(r: Any) -> dict[str, Any]:
 def list_applications(
     status: Status | None = None,
     q: str | None = Query(default=None, max_length=50, description="RN-000008, PMT-000008 or a unit like A-12-03"),
+    page: int | None = PageArg,
+    page_size: int = SizeArg,
     conn: Connection = Depends(get_db),
     user: CurrentUser = Depends(staff_only),
-) -> list[dict[str, Any]]:
+) -> Any:
     """Applications waiting for approval first, then by start date. The owner's details are viewed: audited."""
-    where, params = ["true"], {}
+    where, params = ["true"], window(page, page_size, RENOVATIONS_LIMIT)
     if status:
         where.append("a.status = :status")
         params["status"] = status
@@ -99,9 +104,10 @@ def list_applications(
         else:
             where.append("upper(u.unit_no) = upper(:unit)")
             params["unit"] = q.strip()
-    rows = conn.execute(text(_LIST_SQL.format(where=" AND ".join(where))), params).mappings().all()
+    sql = _LIST_SQL.format(where=" AND ".join(where))
+    rows = conn.execute(text(sql), params).mappings().all()
     audit(conn, user.role, user.id, "view_renovations")
-    return [_row(r) for r in rows]
+    return answer(conn, sql, params, rows, [_row(r) for r in rows], page, page_size)
 
 
 @router.get("/permit/{number}")
@@ -111,7 +117,8 @@ def check_permit(number: str, conn: Connection = Depends(get_db), user: CurrentU
     row = None
     if found:
         row = conn.execute(
-            text(_LIST_SQL.format(where="a.permit_no = :p")), {"p": permit_no(int(found.group(1)))}
+            text(_LIST_SQL.format(where="a.permit_no = :p")),
+            {"p": permit_no(int(found.group(1))), "limit": 1, "offset": 0},
         ).mappings().first()
     audit(conn, user.role, user.id, "check_permit", f"permit:{number[:20]}")
     if row is None:

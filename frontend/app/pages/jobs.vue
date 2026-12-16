@@ -25,7 +25,9 @@ const BUTTON: Record<string, string> = { accepted: 'Accept job', in_progress: 'S
 const MAX_PHOTO = 5 * 1024 * 1024
 
 const api = useApi()
-const jobs = ref<Job[]>([])
+// Open and finished jobs are two server-side lists, each with its own pages (backend/app/paging.py).
+const open = reactive({ rows: [] as Job[], total: 0, page: 1, size: 10 })
+const finished = reactive({ rows: [] as Job[], total: 0, page: 1, size: 10 })
 const notes = reactive<Record<number, string>>({})
 const files = reactive<Record<number, File | null>>({})
 const error = ref('')
@@ -34,12 +36,16 @@ const busy = ref<number | null>(null)
 const showFinished = ref(false)
 const ready = ref(false)
 
-const openJobs = computed(() => jobs.value.filter(job => job.next_step))
-const finishedJobs = computed(() => jobs.value.filter(job => !job.next_step))
+const openJobs = computed(() => open.rows)
+const finishedJobs = computed(() => finished.rows)
 
 async function load() {
   try {
-    jobs.value = await api<Job[]>('/jobs')
+    const ask = (state: string, list: typeof open) =>
+      api<Paged<Job>>('/jobs', { query: { state, page: list.page, page_size: list.size } })
+    const [openPage, finishedPage] = await Promise.all([ask('open', open), ask('finished', finished)])
+    Object.assign(open, { rows: openPage.items, total: openPage.total })
+    Object.assign(finished, { rows: finishedPage.items, total: finishedPage.total })
   } catch (e) {
     error.value = errorMessage(e, 'Could not load your jobs.')
   } finally {
@@ -84,6 +90,9 @@ async function step(job: Job) {
   }
 }
 
+// Another page or page size: reload (the open/finished choice stays).
+watch(() => [open.page, open.size, finished.page, finished.size].join(), load)
+
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   load()
@@ -96,11 +105,11 @@ onBeforeUnmount(() => clearInterval(timer))
   <section>
     <div class="page-head">
       <div>
-        <h1>My jobs <span class="chip">{{ openJobs.length }} open</span></h1>
+        <h1>My jobs <span class="chip">{{ open.total }} open</span></h1>
         <p class="hint">Your company’s assignments from the JMB. The office emails new jobs and calls for emergencies.</p>
       </div>
-      <button v-if="finishedJobs.length" type="button" class="secondary" :aria-expanded="showFinished" @click="showFinished = !showFinished">
-        <FlowIcon name="history" />{{ showFinished ? 'Hide' : 'Show' }} finished jobs ({{ finishedJobs.length }})
+      <button v-if="finished.total" type="button" class="secondary" :aria-expanded="showFinished" @click="showFinished = !showFinished">
+        <FlowIcon name="history" />{{ showFinished ? 'Hide' : 'Show' }} finished jobs ({{ finished.total }})
       </button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -120,6 +129,8 @@ onBeforeUnmount(() => clearInterval(timer))
           </tr>
         </tbody>
       </table>
+      <PageNav v-model:page="finished.page" v-model:page-size="finished.size" :total="finished.total"
+               label="Finished jobs" :sizes="LIST_SIZES" />
     </div>
 
     <p v-if="!ready" role="status" class="hint">Loading jobs…</p>
@@ -158,5 +169,7 @@ onBeforeUnmount(() => clearInterval(timer))
         </button>
       </form>
     </article>
+    <PageNav v-if="ready" v-model:page="open.page" v-model:page-size="open.size" :total="open.total"
+             label="Open jobs" :sizes="LIST_SIZES" class="card" />
   </section>
 </template>

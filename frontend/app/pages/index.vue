@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Staff ticket monitoring screen (FR-21, FR-21a). Design: docs/WORKFLOWS.md, section 3.
-// The order comes from the server (backend/app/sla.py): emergencies, then overdue, then the soonest due time.
+// The order AND the pages come from the server (backend/app/sla.py, backend/app/paging.py): emergencies, then
+// overdue, then the soonest due time. Each board column asks for its own page, so every ticket can be reached.
 // Resident text is shown with {{ }} only (it escapes HTML). Never use v-html with resident text.
 definePageMeta({ roles: ['staff', 'admin'] })
 
@@ -17,10 +18,12 @@ const REFRESH_SECONDS = 30
 const api = useApi()
 const tab = ref<Tab>('active')
 const filters = reactive({ urgency: '', type: '', block: '', status: '', q: '' })
-const rows = ref<TicketRow[]>([])
-// The board's fourth column: the latest closed tickets, newest first (the Closed list in Filters has them all).
-const CLOSED_ON_BOARD = 20
-const closedRows = ref<TicketRow[]>([])
+// One page per board column; the Closed column is newest-closed first. A filtered list uses `list` instead.
+const BOARD_SIZE = 5
+interface Lane { rows: TicketRow[], total: number, page: number, size: number }
+const lane = (): Lane => ({ rows: [], total: 0, page: 1, size: BOARD_SIZE })
+const lanes = reactive({ open: lane(), progress: lane(), approval: lane(), closed: lane() })
+const list = reactive<Lane>({ rows: [], total: 0, page: 1, size: 25 })
 const summary = useState<Summary | null>('ticketSummary', () => null)
 const error = ref('')
 const loading = ref(false)
@@ -68,15 +71,8 @@ const showFilters = ref(false)
 const extra = ref<'overdue' | 'today' | ''>('')
 const filterCount = computed(() => [filters.type, filters.urgency, filters.status, filters.block, extra.value, tab.value !== 'active'].filter(Boolean).length)
 const hasFilters = computed(() => Boolean(filterCount.value || filters.q))
-const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' })
-// The API returns up to 200 rows in SLA order. Only the two date shortcuts are local.
-const results = computed(() => {
-  if (extra.value === 'overdue') return rows.value.filter(row => row.overdue)
-  if (extra.value === 'today') return rows.value.filter(row => day.format(new Date(row.created_at)) === day.format(now.value))
-  return rows.value
-})
 
-// Never change workflow status here. Within each column keep the API's emergency and due-time order.
+// Never change workflow status here. The server puts each ticket in its column and keeps the queue order.
 const columns = [
   { key: 'open', title: 'Open', color: '#084bf1' },
   { key: 'progress', title: 'In progress', color: '#2268ee' },
@@ -86,12 +82,6 @@ const columns = [
 type Column = typeof columns[number]['key']
 const expanded = ref<Column | null>(null)
 
-function columnFor(status: string): Exclude<Column, 'closed'> {
-  if (status === 'waiting_approval') return 'approval'
-  if (['assigned', 'in_progress', 'done', 'approved'].includes(status)) return 'progress'
-  return 'open'
-}
-
 const groups = computed(() => columns
   .filter(column => !expanded.value || column.key === expanded.value)
   .map(column => ({
@@ -100,8 +90,15 @@ const groups = computed(() => columns
     title: column.key === 'closed' && summary.value?.answered_30d
       ? `Closed · 👍 ${Math.round(100 * summary.value.fixed_30d / summary.value.answered_30d)}% fixed`
       : column.title,
-    rows: column.key === 'closed' ? closedRows.value : results.value.filter(row => columnFor(row.status) === column.key),
+    lane: lanes[column.key],
   })))
+const listMode = computed(() => Boolean(listTitle.value))
+const shownTotal = computed(() => listMode.value ? list.total : lanes.open.total + lanes.progress.total + lanes.approval.total)
+// An expanded column is a full list: more rows per page, back to 5 when the board comes back.
+watch(expanded, (key, before) => {
+  if (before) Object.assign(lanes[before], { page: 1, size: BOARD_SIZE })
+  if (key) Object.assign(lanes[key], { page: 1, size: 25 })
+})
 
 // A number search can include closed or joined tickets, regardless of the selected list.
 const listTitle = computed(() => {
@@ -121,24 +118,24 @@ async function load() {
   const request = ++requestNumber
   loading.value = true
   try {
-    const query: Record<string, string> = { tab: tab.value }
+    const shared: Record<string, string> = {}
     for (const [key, value] of Object.entries(filters)) {
-      if (value.trim()) query[key] = value.trim()
+      if (value.trim()) shared[key] = value.trim()
     }
-    // Same block, type and urgency filters as the board, but only the latest closed tickets.
-    const closedQuery: Record<string, string> = { tab: 'closed', limit: String(CLOSED_ON_BOARD) }
-    for (const key of ['block', 'type', 'urgency'] as const) {
-      if (filters[key]) closedQuery[key] = filters[key]
-    }
-    const [tickets, totals, closed] = await Promise.all([
-      api<TicketRow[]>('/complaints', { query }),
-      api<Summary>('/complaints/summary'),
-      tab.value === 'active' ? api<TicketRow[]>('/complaints', { query: closedQuery }) : Promise.resolve([]),
-    ])
+    const page = (target: Lane) => ({ page: String(target.page), page_size: String(target.size) })
+    const ask = (query: Record<string, string>) => api<Paged<TicketRow>>('/complaints', { query })
+    // A filtered list is one request; the board asks once per column (same block, type and urgency filters).
+    const requests = listMode.value
+      ? [ask({ ...shared, tab: tab.value, ...(extra.value ? { extra: extra.value } : {}), ...page(list) })]
+      : [
+          ...(['open', 'progress', 'approval'] as const).map(key => ask({ ...shared, tab: 'active', column: key, ...page(lanes[key]) })),
+          ask({ ...shared, tab: 'closed', ...page(lanes.closed) }),
+        ]
+    const [totals, ...pages] = await Promise.all([api<Summary>('/complaints/summary'), ...requests])
     // An earlier search or scheduled refresh can finish after a newer filter change.
     if (request !== requestNumber) return
-    rows.value = tickets
-    closedRows.value = closed
+    const targets: Lane[] = listMode.value ? [list] : [lanes.open, lanes.progress, lanes.approval, lanes.closed]
+    targets.forEach((target, index) => Object.assign(target, { rows: pages[index]!.items, total: pages[index]!.total }))
     summary.value = totals
     error.value = ''
     updatedAt.value = now.value = Date.now()
@@ -154,8 +151,7 @@ function search(delay = 0) {
   requestNumber++
   clearTimeout(searchTimer)
   expanded.value = null
-  rows.value = []
-  closedRows.value = []
+  for (const target of [list, ...Object.values(lanes)]) Object.assign(target, { rows: [], total: 0, page: 1 })
   updatedAt.value = null
   error.value = ''
   loading.value = true
@@ -192,6 +188,11 @@ function shortcut(key: keyof Summary) {
   showFilters.value = false
   search()
 }
+
+// Another page or page size: reload with the same filters.
+watch(() => [list.page, list.size, ...Object.values(lanes).flatMap(target => [target.page, target.size])].join(), () => {
+  if (updatedAt.value) load()
+})
 
 let timer: ReturnType<typeof setInterval>
 onMounted(() => {
@@ -278,23 +279,24 @@ onBeforeUnmount(() => {
     </div>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <div v-if="!updatedAt && loading" class="card empty" role="status">Loading tickets…</div>
-    <div v-else-if="!results.length && (error || hasFilters)" class="card empty" role="status">
+    <div v-else-if="!shownTotal && !lanes.closed.total && (error || hasFilters)" class="card empty" role="status">
       <FlowIcon name="ticket" />
       <h2>{{ error ? 'Tickets unavailable' : 'No matching tickets' }}</h2>
       <button v-if="error" class="secondary" @click="load">Try again</button>
       <p v-else>Try another search or clear the filters.</p>
     </div>
-    <TicketColumn v-else-if="listTitle" :title="listTitle"
-                  :rows="results" :now="now" expanded :can-expand="false" />
+    <TicketColumn v-else-if="listTitle" v-model:page="list.page" v-model:page-size="list.size" :title="listTitle"
+                  :rows="list.rows" :total="list.total" :now="now" expanded :can-expand="false" :sizes="LIST_SIZES" />
     <div v-else class="columns" :class="{ focused: expanded }" :aria-busy="loading">
-      <TicketColumn v-for="column in groups" :key="column.key" :title="column.title"
-                    :rows="column.rows" :now="now" :style="{ '--dot': column.color }"
-                    :expanded="!!expanded" can-expand @toggle="expanded = expanded ? null : column.key" />
+      <TicketColumn v-for="column in groups" :key="column.key" v-model:page="column.lane.page"
+                    v-model:page-size="column.lane.size" :title="column.title" :rows="column.lane.rows"
+                    :total="column.lane.total" :now="now" :style="{ '--dot': column.color }"
+                    :expanded="!!expanded" can-expand :sizes="expanded ? LIST_SIZES : undefined"
+                    @toggle="expanded = expanded ? null : column.key" />
     </div>
     <footer class="page-head note">
       <span v-if="updatedAt" aria-live="polite">
-        {{ expanded ? groups[0]?.rows.length : results.length }} tickets
-        <template v-if="rows.length === 200"> · Latest 200 results</template>
+        {{ expanded ? groups[0]?.lane.total : shownTotal }} {{ listMode || expanded ? 'matching' : 'open' }} tickets
       </span>
       <span>Refreshes every {{ REFRESH_SECONDS }}s
         <template v-if="loading"> · Updating…</template>

@@ -45,6 +45,13 @@ const FILTERS = [
 
 const api = useApi()
 const apps = ref<Application[]>([])
+// Server-side pages (backend/app/paging.py). A new filter or search starts again at page 1.
+const pager = reactive({ page: 1, size: 25, total: 0 })
+watch(() => [pager.page, pager.size].join(), () => load())
+function restart() {
+  if (pager.page === 1) load()
+  else pager.page = 1  // the watch above loads
+}
 const status = ref('')
 const search = ref('')
 const permit = ref('')
@@ -65,7 +72,9 @@ async function load() {
     const query: Record<string, string> = {}
     if (status.value) query.status = status.value
     if (search.value.trim()) query.q = search.value.trim()
-    apps.value = await api<Application[]>('/renovations', { query })
+    const result = await api<Paged<Application>>('/renovations', { query: { ...query, page: pager.page, page_size: pager.size } })
+    apps.value = result.items
+    pager.total = result.total
     error.value = ''
     // The AI summary is written the first time staff open an application (one at a time, in the background).
     for (const app of apps.value.filter(a => a.status === 'waiting_approval' && !a.ai_summary)) {
@@ -142,15 +151,15 @@ onMounted(load)
     </form>
 
     <div class="paper">
-      <form class="paper-head" @submit.prevent="load">
+      <form class="paper-head" @submit.prevent="restart">
         <h1>Renovations</h1>
         <input v-model="search" type="search" maxlength="50" placeholder="Application, permit or unit" aria-label="Search">
         <button type="submit"><FlowIcon name="search" />Search</button>
-        <button type="button" class="secondary" @click="search = ''; load()">Clear</button>
+        <button type="button" class="secondary" @click="search = ''; restart()">Clear</button>
       </form>
       <nav class="tabs" aria-label="Application lists">
         <button v-for="f in FILTERS" :key="f.value" type="button" :class="{ active: status === f.value }"
-                :aria-pressed="status === f.value" @click="status = f.value; load()">
+                :aria-pressed="status === f.value" @click="status = f.value; restart()">
           {{ f.label }}
         </button>
       </nav>
@@ -216,5 +225,7 @@ onMounted(load)
         </button>
       </div>
     </article>
+    <PageNav v-model:page="pager.page" v-model:page-size="pager.size" :total="pager.total" label="Renovations"
+             :sizes="LIST_SIZES" class="card" />
   </section>
 </template>

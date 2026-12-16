@@ -30,7 +30,8 @@ from app.deps import CurrentUser, require_roles
 from app.job_emails import contractor_addresses, send_job_closed_email, send_new_job_email, send_quietly
 from app.photos import UPLOAD_DIR
 from app.routers.jobs import where_text
-from app.sla import FINISHED_STATUSES, due_time, is_overdue, queue_sort_key
+from app.paging import PageArg, SizeArg, answer, window
+from app.sla import FINISHED_STATUSES, due_time, is_overdue, overdue_sql, queue_order_sql
 
 logger = logging.getLogger(__name__)
 MALAYSIA_TIME = timezone(timedelta(hours=8))
@@ -56,6 +57,7 @@ DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected, linked
 _LIST_SQL = """
 SELECT c.id, c.created_at, c.sla_due_at, c.closed_at, c.urgency, c.complaint_type, c.location, c.route, c.status,
        c.text, c.source, c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block, c.feedback, c.reopened_count,
+       count(*) OVER () AS total_count,
        (SELECT count(*) FROM complaints l WHERE l.same_as = c.id AND l.status = 'linked') AS also_reported,
        (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
         WHERE j.complaint_id = c.id ORDER BY j.id DESC LIMIT 1) AS company
@@ -64,8 +66,13 @@ LEFT JOIN residents r ON r.id = c.resident_id
 LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id)  -- staff-logged tickets keep the unit themselves
 WHERE {where}
 ORDER BY {order}
-LIMIT :limit
+LIMIT :limit OFFSET :offset
 """
+
+# The board's columns (docs/WORKFLOWS.md, section 3). Each column is asked for separately, one page at a time.
+COLUMN_STATUSES = {"progress": ("assigned", "in_progress", "done", "approved"), "approval": ("waiting_approval",)}
+Column = Literal["open", "progress", "approval"]
+Extra = Literal["overdue", "today"]
 
 
 def _now() -> datetime:
@@ -84,13 +91,19 @@ def list_complaints(
     type: ComplaintType | None = None,  # noqa: A002 - query name shown on the website
     block: Block | None = None,
     q: str | None = Query(default=None, max_length=100, description="Ticket number (FF-000123) or words"),
+    column: Column | None = None,
+    extra: Extra | None = None,
     limit: int = Query(default=LIST_LIMIT, ge=1, le=LIST_LIMIT),
+    page: int | None = PageArg,
+    page_size: int = SizeArg,
     conn: Connection = Depends(get_db),
-) -> list[dict[str, Any]]:
-    """The ticket queue: emergencies first, then overdue, then the soonest due time (app/sla.py).
-    The Closed list is newest-closed first instead (the board's Closed column asks for the latest few with limit)."""
+) -> Any:
+    """The ticket queue: emergencies first, then overdue, then the soonest due time (app/sla.py), ticket id last.
+    The Closed list is newest-closed first instead. The database filters and sorts ALL matching tickets before a
+    page is cut out, so an old open emergency is always on page 1 (app/paging.py).
+    column = one board column (open / progress / approval); extra = overdue, or reported today (Malaysia time)."""
     where = ["true"]
-    params: dict[str, Any] = {"limit": limit, "done": list(DONE_STATUSES)}
+    params: dict[str, Any] = {**window(page, page_size, limit), "done": list(DONE_STATUSES)}
     number = _TICKET.match(q) if q else None
     if number:  # a ticket number finds the ticket in any tab (also a report joined to another ticket)
         pass
@@ -106,9 +119,20 @@ def list_complaints(
         where.append("c.status IN ('closed', 'rejected')")
     for name, value in (("status", status), ("urgency", urgency), ("complaint_type", type), ("block", block)):
         if value:
-            column = "u.block" if name == "block" else f"c.{name}"
-            where.append(f"{column} = :{name}")  # column names come from this fixed list, never from the user
+            field = "u.block" if name == "block" else f"c.{name}"
+            where.append(f"{field} = :{name}")  # column names come from this fixed list, never from the user
             params[name] = value
+    if column == "open":
+        where.append("c.status <> ALL(:board_other)")
+        params["board_other"] = [s for statuses in COLUMN_STATUSES.values() for s in statuses]
+    elif column:
+        where.append("c.status = ANY(:column_statuses)")
+        params["column_statuses"] = list(COLUMN_STATUSES[column])
+    if extra == "overdue":
+        where.append(overdue_sql())
+    elif extra == "today":
+        where.append("(c.created_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date "
+                     "= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date")
     if q and q.strip():
         if number:
             where.append("c.id = :ticket_id")
@@ -118,12 +142,11 @@ def list_complaints(
             params["words"] = q.strip()
 
     newest_closed = tab == "closed" and not number
-    order = "COALESCE(c.closed_at, c.created_at) DESC" if newest_closed else "c.created_at DESC"
-    rows = conn.execute(text(_LIST_SQL.format(where=" AND ".join(where), order=order)), params).all()
+    order = "COALESCE(c.closed_at, c.created_at) DESC, c.id DESC" if newest_closed else queue_order_sql()
+    sql = _LIST_SQL.format(where=" AND ".join(where), order=order)
+    rows = conn.execute(text(sql), params).all()
     now = _now()
-    if not newest_closed:
-        rows = sorted(rows, key=lambda r: queue_sort_key(r.created_at, r.urgency, r.status, now, r.sla_due_at))
-    return [
+    items = [
         {
             "id": r.id,
             "ticket": ticket_no(r.id),
@@ -148,6 +171,7 @@ def list_complaints(
         }
         for r in rows
     ]
+    return answer(conn, sql, params, rows, items, page, page_size)
 
 
 @router.get("/summary")

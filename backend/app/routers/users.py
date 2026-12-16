@@ -3,6 +3,7 @@ so the admin never knows anyone's password. The admin can also change an account
 address must be verified the same way before the account can log in again."""
 
 import re
+from typing import Any
 import secrets
 import smtplib
 from datetime import datetime
@@ -14,6 +15,7 @@ from sqlalchemy import Connection, text
 from app.account_links import INVITE_MINUTES, new_account_link
 from app.audit import audit
 from app.db import get_db
+from app.paging import PageArg, SizeArg, answer, window
 from app.deps import CurrentUser, require_roles
 from app.mailer import MailSettingsError, send_verification_email
 from app.security.passwords import hash_password
@@ -70,17 +72,24 @@ def _clean_email(raw: str) -> str:
     return email
 
 
-@router.get("", response_model=list[UserRow])
-def list_users(user: CurrentUser = Depends(admin_only), conn: Connection = Depends(get_db)) -> list[UserRow]:
-    rows = conn.execute(
-        text(
-            "SELECT u.id, u.email, u.role, c.name AS company, u.email_verified, "
-            "COALESCE(u.locked_until > now(), false) AS locked, u.created_at "
-            "FROM staff_users u LEFT JOIN contractor_companies c ON c.id = u.company_id ORDER BY u.role, u.email"
-        )
-    ).mappings().all()
+USERS_LIMIT = 500
+_USERS_SQL = (
+    "SELECT u.id, u.email, u.role, c.name AS company, u.email_verified, "
+    "COALESCE(u.locked_until > now(), false) AS locked, u.created_at, count(*) OVER () AS total_count "
+    "FROM staff_users u LEFT JOIN contractor_companies c ON c.id = u.company_id ORDER BY u.role, u.email, u.id "
+    "LIMIT :limit OFFSET :offset"
+)
+
+
+@router.get("")
+def list_users(page: int | None = PageArg, page_size: int = SizeArg, user: CurrentUser = Depends(admin_only),
+               conn: Connection = Depends(get_db)) -> Any:
+    """Accounts by role, then email (app/paging.py for ?page)."""
+    sql, params = _USERS_SQL, window(page, page_size, USERS_LIMIT)
+    rows = conn.execute(text(sql), params).mappings().all()
     audit(conn, user.role, user.id, "view_users")
-    return [UserRow(**row) for row in rows]
+    items = [UserRow(**{k: v for k, v in row.items() if k != "total_count"}).model_dump() for row in rows]
+    return answer(conn, sql, params, rows, items, page, page_size)
 
 
 @router.get("/companies", response_model=list[CompanyRow])

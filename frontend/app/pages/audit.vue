@@ -8,6 +8,13 @@ interface AuditRow { id: number, created_at: string, actor_type: string, actor: 
 const ACTORS = ['resident', 'staff', 'contractor', 'admin', 'system']
 const api = useApi()
 const rows = ref<AuditRow[]>([])
+// Server-side pages (backend/app/paging.py). A new filter or search starts again at page 1.
+const pager = reactive({ page: 1, size: 25, total: 0 })
+watch(() => [pager.page, pager.size].join(), () => load())
+function restart() {
+  if (pager.page === 1) load()
+  else pager.page = 1  // the watch above loads
+}
 const filters = reactive({ actor_type: '', action: '', target: '' })
 const error = ref('')
 
@@ -17,7 +24,9 @@ async function load() {
     for (const [key, value] of Object.entries(filters)) {
       if (value.trim()) query[key] = value.trim()
     }
-    rows.value = await api<AuditRow[]>('/audit', { query })
+    const result = await api<Paged<AuditRow>>('/audit', { query: { ...query, page: pager.page, page_size: pager.size } })
+    rows.value = result.items
+    pager.total = result.total
     error.value = ''
   } catch (e) {
     error.value = errorMessage(e, 'Could not load the audit log. Check the filters.')
@@ -26,7 +35,7 @@ async function load() {
 
 function clearFilters() {
   Object.assign(filters, { actor_type: '', action: '', target: '' })
-  load()
+  restart()
 }
 
 onMounted(load)
@@ -36,11 +45,11 @@ onMounted(load)
   <section>
     <div>
       <h1>Audit log</h1>
-      <p class="hint">The 200 most recent views and actions appear first. Entries are read-only.</p>
+      <p class="hint">Newest views and actions first, page by page. Entries are read-only.</p>
     </div>
 
-    <form class="card filters" @submit.prevent="load">
-      <select v-model="filters.actor_type" aria-label="Who" @change="load">
+    <form class="card filters" @submit.prevent="restart">
+      <select v-model="filters.actor_type" aria-label="Who" @change="restart">
         <option value="">Anyone</option>
         <option v-for="a in ACTORS" :key="a" :value="a">{{ a }}</option>
       </select>
@@ -65,6 +74,7 @@ onMounted(load)
           <tr v-if="!rows.length"><td colspan="5" class="empty">No matching activity.</td></tr>
         </tbody>
       </table>
+      <PageNav v-model:page="pager.page" v-model:page-size="pager.size" :total="pager.total" label="Audit log" :sizes="LIST_SIZES" />
     </div>
   </section>
 </template>

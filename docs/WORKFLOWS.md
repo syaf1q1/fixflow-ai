@@ -127,7 +127,10 @@ The home page of the staff website (`frontend/app/pages/index.vue`).
 └──────────┴────────┴──────────┴───────────┴────────┴────────────┴──────────┴────────────┴────────┘
 ```
 
-- **Sort order:** emergencies first, then overdue tickets, then by due time.
+- **Sort order:** emergencies first, then overdue tickets, then by due time (the ticket number breaks ties).
+  The database sorts and counts ALL matching tickets, then sends one page (FR-35, `backend/app/paging.py`):
+  each board column shows 5 tickets per page with its total; an expanded column or a filtered list shows
+  "Showing 21–40 of 247" with 10, 25, 50 or 100 rows per page. An old open emergency is always on page 1.
 - **Due time (SLA)** is set by urgency (mock targets, can be changed in settings):
 
   | Urgency | First action within |

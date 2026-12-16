@@ -21,6 +21,7 @@ from app.bot.handlers import MESSAGES, ticket_no
 from app.bot.telegram_api import send_message
 from app.config import load_settings
 from app.db import get_db, get_engine
+from app.paging import PageArg, SizeArg, answer, window
 from app.deps import CurrentUser, require_roles
 from app.job_emails import send_job_step_email, send_quietly, staff_address, ticket_page
 from app.ai.same_problem import linked_chats
@@ -43,15 +44,17 @@ FINISHED_TICKET = ("closed", "rejected")
 _JOBS_SQL = """
 SELECT j.id, j.complaint_id, j.status, j.contractor_note, j.photo_path IS NOT NULL AS has_photo, j.updated_at,
        c.complaint_type, c.urgency, c.location, c.job_note, c.created_at, c.sla_due_at, c.status AS ticket_status,
-       u.unit_no, u.block
+       u.unit_no, u.block, count(*) OVER () AS total_count
 FROM jobs j
 JOIN complaints c ON c.id = j.complaint_id
 LEFT JOIN residents r ON r.id = c.resident_id
 LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id)
-WHERE j.company_id = :company
+WHERE j.company_id = :company AND (CAST(:state AS text) IS NULL
+       OR (:state = 'open') = (j.status = ANY(CAST(:open_statuses AS text[]))))
 ORDER BY (j.status IN ('done', 'verified', 'cancelled')), j.id DESC
-LIMIT 100
+LIMIT :limit OFFSET :offset
 """
+JOBS_LIMIT = 100
 
 
 OPEN_JOB_STATUSES = ("assigned", "accepted", "in_progress")
@@ -75,11 +78,16 @@ def _company(user: CurrentUser) -> int:
 
 
 @router.get("")
-def my_jobs(conn: Connection = Depends(get_db), user: CurrentUser = Depends(contractor_only)) -> list[dict[str, Any]]:
-    """This contractor company's jobs: open ones first."""
-    rows = conn.execute(text(_JOBS_SQL), {"company": _company(user)}).mappings().all()
+def my_jobs(state: Literal["open", "finished"] | None = None, page: int | None = PageArg, page_size: int = SizeArg,
+            conn: Connection = Depends(get_db), user: CurrentUser = Depends(contractor_only)) -> Any:
+    """This contractor company's jobs: open ones first, newest first. state = only open (assigned, accepted,
+    in progress) or only finished (done, verified, cancelled) jobs (app/paging.py for ?page)."""
+    sql = _JOBS_SQL
+    params = {"company": _company(user), "state": state, "open_statuses": list(OPEN_JOB_STATUSES),
+              **window(page, page_size, JOBS_LIMIT)}
+    rows = conn.execute(text(sql), params).mappings().all()
     now = datetime.now(UTC)
-    return [
+    items = [
         {
             "id": r["id"],
             "ticket": ticket_no(r["complaint_id"]),
@@ -100,6 +108,7 @@ def my_jobs(conn: Connection = Depends(get_db), user: CurrentUser = Depends(cont
         }
         for r in rows
     ]
+    return answer(conn, sql, params, rows, items, page, page_size)
 
 
 class StepIn(BaseModel):
