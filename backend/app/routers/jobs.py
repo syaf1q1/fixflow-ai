@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
@@ -22,6 +22,7 @@ from app.bot.telegram_api import send_message
 from app.config import load_settings
 from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
+from app.job_emails import send_job_step_email, send_quietly, staff_address, ticket_page
 from app.ai.same_problem import linked_chats
 from app.sla import due_time, is_overdue
 
@@ -112,7 +113,8 @@ class StepOut(BaseModel):
 def _own_job(conn: Connection, job_id: int, company_id: int) -> Any:
     """The job, locked, only if it belongs to this company. Another company's job looks like it does not exist."""
     row = conn.execute(
-        text("SELECT j.id, j.status, j.complaint_id, c.status AS ticket_status, r.telegram_chat_id, cc.name "
+        text("SELECT j.id, j.status, j.complaint_id, j.assigned_by, c.status AS ticket_status, r.telegram_chat_id, "
+             "cc.name "
              "FROM jobs j JOIN complaints c ON c.id = j.complaint_id LEFT JOIN residents r ON r.id = c.resident_id "
              "JOIN contractor_companies cc ON cc.id = j.company_id "
              "WHERE j.id = :j AND j.company_id = :co FOR UPDATE OF j, c"),
@@ -146,14 +148,19 @@ def _step(job_id: int, user: CurrentUser, body: StepIn) -> Any:
             {"c": job.complaint_id, "u": user.id, "e": f"job_{body.status}", "d": note},
         )
         audit(conn, "contractor", user.id, f"job_{body.status}", f"job:{job_id}")
-        return job, linked_chats(conn, job.complaint_id)
+        return job, linked_chats(conn, job.complaint_id), staff_address(conn, job.assigned_by), note
 
 
 @router.post("/{job_id}/status")
-async def update_status(job_id: int, body: StepIn, user: CurrentUser = Depends(contractor_only)) -> StepOut:
-    """Accept -> in progress -> done (with a note). The bot tells the resident when work starts and ends."""
-    job, others = await run_in_threadpool(_step, job_id, user, body)
+async def update_status(job_id: int, body: StepIn, background: BackgroundTasks,
+                        user: CurrentUser = Depends(contractor_only)) -> StepOut:
+    """Accept -> in progress -> done (with a note). The bot tells the resident when work starts and ends, and the
+    staff member who assigned the job gets an email at every step (FR-32)."""
+    job, others, office, note = await run_in_threadpool(_step, job_id, user, body)
     ticket = ticket_no(job.complaint_id)
+    if office:
+        background.add_task(send_quietly, send_job_step_email, office, ticket=ticket, company=job.name,
+                            step=body.status, note=note, link=ticket_page(job.complaint_id))
     sent, others_told = False, 0
     if body.status in BOT_MESSAGE:
         message = MESSAGES[BOT_MESSAGE[body.status]].format(ticket=ticket, company=job.name)

@@ -27,7 +27,7 @@ from app.bot.handlers import MESSAGES, ticket_no
 from app.bot.telegram_api import send_message
 from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
-from app.mailer import can_deliver, send_new_job_email
+from app.job_emails import contractor_addresses, send_job_closed_email, send_new_job_email, send_quietly
 from app.photos import UPLOAD_DIR
 from app.routers.jobs import where_text
 from app.sla import FINISHED_STATUSES, due_time, is_overdue, queue_sort_key
@@ -420,7 +420,14 @@ async def message_resident(complaint_id: int, body: TextIn, user: CurrentUser = 
                      others_told=await _tell_others(others, message, ticket))
 
 
-def _close(complaint_id: int, user: CurrentUser, note: str | None) -> tuple[int | None, list[int]]:
+@dataclass(frozen=True)
+class Closed:
+    chat_id: int | None
+    others: list[int]
+    contractor_emails: list[tuple[str, bool]]  # (address, the work was done) for every job still on the ticket
+
+
+def _close(complaint_id: int, user: CurrentUser, note: str | None) -> Closed:
     with get_engine().begin() as conn:
         row = conn.execute(
             text("SELECT c.status, c.same_as, r.telegram_chat_id FROM complaints c "
@@ -436,6 +443,12 @@ def _close(complaint_id: int, user: CurrentUser, note: str | None) -> tuple[int 
         if row.status == "linked":
             raise HTTPException(status_code=409, detail=JOINED.format(main=ticket_no(row.same_as)))
         others = linked_chats(conn, complaint_id)  # read before the joined reports are closed below
+        jobs = conn.execute(  # FR-32: the contractor hears that the job is closed ("thank you") or cancelled
+            text("SELECT company_id, status FROM jobs WHERE complaint_id = :c AND status <> 'verified'"),
+            {"c": complaint_id},
+        ).all()
+        emails = [(address, job.status == "done") for job in jobs
+                  for address in contractor_addresses(conn, job.company_id)]
         conn.execute(
             text("UPDATE complaints SET status = 'closed', closed_at = now(), sla_due_at = NULL WHERE id = :c"),
             {"c": complaint_id},
@@ -456,21 +469,24 @@ def _close(complaint_id: int, user: CurrentUser, note: str | None) -> tuple[int 
             {"c": complaint_id},
         )
         _record(conn, complaint_id, user, "closed", note)
-        return row.telegram_chat_id, others
+        return Closed(row.telegram_chat_id, others, emails)
 
 
 @router.post("/{complaint_id}/close")
-async def close(complaint_id: int, body: CloseIn | None = None,
+async def close(complaint_id: int, background: BackgroundTasks, body: CloseIn | None = None,
                 user: CurrentUser = Depends(staff_only)) -> SharedOut:
-    """Close a ticket after checking the work. The bot tells the resident (with the note, if any).
+    """Close a ticket after checking the work. The bot tells the resident (with the note, if any), and the
+    contractor gets "closed, thank you" (work done) or "cancelled" (work not done) by email.
     The body is optional: no body, or {"note": "..."}."""
     note = ((body.note if body else None) or "").strip() or None
-    chat_id, others = await run_in_threadpool(_close, complaint_id, user, note)
+    closed = await run_in_threadpool(_close, complaint_id, user, note)
     ticket = ticket_no(complaint_id)
     message = MESSAGES["closed"].format(ticket=ticket) + (f"\n\n{note}" if note else "")
-    sent = await _tell_resident(chat_id, message, ticket)
+    sent = await _tell_resident(closed.chat_id, message, ticket)
+    for address, finished in closed.contractor_emails:
+        background.add_task(send_quietly, send_job_closed_email, address, ticket=ticket, finished=finished)
     return SharedOut(ticket=ticket, status="closed", sent_to_resident=sent,
-                     others_told=await _tell_others(others, message, ticket))
+                     others_told=await _tell_others(closed.others, message, ticket))
 
 
 class DecisionIn(BaseModel):
@@ -587,17 +603,12 @@ def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> Assigned:
             {"c": complaint_id, "n": note or None},
         )
         _record(conn, complaint_id, user, "assigned", company)
-        emails = conn.execute(
-            text("SELECT email FROM staff_users WHERE role = 'contractor' AND company_id = :co AND email_verified "
-                 "ORDER BY id"),
-            {"co": body.company_id},
-        ).scalars().all()
         due = due_time(row.created_at, row.urgency, row.sla_due_at).astimezone(MALAYSIA_TIME)
         job_email = {"ticket": ticket_no(complaint_id), "job_type": row.complaint_type or "not sorted",
                      "urgency": row.urgency or "normal", "where": where_text(row.unit_no, row.block, row.location),
                      "due": f"{due:%d %b %Y, %I:%M %p} (Malaysia time)"}
         return Assigned(row.telegram_chat_id, linked_chats(conn, complaint_id), company,
-                        [e for e in emails if can_deliver(e)], job_email)
+                        contractor_addresses(conn, body.company_id), job_email)
 
 
 @router.post("/{complaint_id}/assign")

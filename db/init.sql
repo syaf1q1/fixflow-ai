@@ -110,6 +110,7 @@ CREATE TABLE jobs (
     quote_approved_by INT REFERENCES staff_users(id),
     contractor_note TEXT,
     photo_path      TEXT,
+    overdue_emailed_at TIMESTAMPTZ,           -- the one "job overdue" email was sent (FR-32)
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

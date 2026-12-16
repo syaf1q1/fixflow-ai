@@ -6,18 +6,27 @@ this removes only the audit rows written DURING the run whose resident or accoun
 registrations, which the tests make on purpose). Rows from before the run, and rows by real users, are kept.
 """
 
+import os
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from app.db import get_engine
-from app.routers import complaints as complaints_router
+# The overdue job check (app/job_reminders.py) never runs on its own during tests, even when a test starts the app.
+os.environ["OVERDUE_CHECK_MINUTES"] = "0"
+
+from app.db import get_engine  # noqa: E402 - after the setting above
+from app.routers import complaints as complaints_router  # noqa: E402
+from app.routers import jobs as jobs_router  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def no_real_job_emails(monkeypatch):
     """Assigning a contractor emails the company (Day 7). Tests never send real email; test_job_alerts checks it."""
     monkeypatch.setattr(complaints_router, "send_new_job_email", lambda to, **job: None)
+    # FR-32: closed / cancelled emails and the office's step emails (test_job_emails.py checks them)
+    monkeypatch.setattr(complaints_router, "send_job_closed_email", lambda to, **job: None)
+    monkeypatch.setattr(jobs_router, "send_job_step_email", lambda to, **job: None)
 
 
 @pytest.fixture(autouse=True)

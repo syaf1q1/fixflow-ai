@@ -41,7 +41,7 @@ def db(monkeypatch):
     emails = []
     monkeypatch.setattr(complaints_router, "process_complaint", lambda *args: None)  # no real AI
     monkeypatch.setattr(complaints_router, "send_new_job_email", lambda to, **job: emails.append((to, job)))
-    monkeypatch.setattr(complaints_router, "can_deliver", lambda address: True)  # as with Mailpit, whatever .env says
+    monkeypatch.setattr("app.job_emails.can_deliver", lambda address: True)  # as with Mailpit, whatever .env says
 
     async def no_telegram(chat_id, message):
         return None

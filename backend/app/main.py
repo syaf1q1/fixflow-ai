@@ -1,12 +1,31 @@
 """FastAPI app: the single backend for the Telegram webhook and the staff website."""
 
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import load_settings
+from app.job_reminders import check_minutes, reminder_loop
 from app.routers import audit_log, auth, complaints, jobs, renovations, telegram, users
 
-app = FastAPI(title="FixFlow AI", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """While the backend runs, it checks for overdue contractor jobs (FR-32, app/job_reminders.py)."""
+    minutes = check_minutes()
+    task = asyncio.create_task(reminder_loop(minutes)) if minutes else None
+    yield
+    if task:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="FixFlow AI", version="0.1.0", lifespan=lifespan)
 
 # Only the staff website may call the API from a browser, with its login cookie.
 app.add_middleware(
