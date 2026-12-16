@@ -99,6 +99,15 @@ fixflow/
 Requirements: Docker Desktop, Anaconda (or Miniconda), Node 22.13+, a Telegram bot token from @BotFather and an
 OpenAI API key.
 
+**0. Get the code.**
+
+```powershell
+git clone https://github.com/syaf1q1/fixflow-ai.git
+cd fixflow-ai
+```
+
+The steps below call this project folder `fixflow` (it is `fixflow-ai` after cloning).
+
 **1. Settings.** Copy `.env.example` to `.env` and fill in every value (the comments in the file explain each one).
 Keys and tokens go only in `.env`, which Git ignores.
 
