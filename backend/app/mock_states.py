@@ -29,15 +29,15 @@ LOGINS = Path(__file__).resolve().parents[2] / "data" / "demo_logins.local.csv"
 # code, name, kind, address, state, city, postcode, lat, lng, blocks or streets, floors or rows, units per floor or row, fee
 PROPERTIES = [
     ("KINTA-HTS", "Kinta Heights", "condominium", "Jalan Kinta Heights, Ipoh (mock)", "Perak", "Ipoh", "30450",
-     4.597500, 101.090100, "AB", 10, 4, 180),
+     4.597500, 101.090100, ("K1", "K2"), 10, 4, 180),
     ("BUKIT-BERUANG", "Taman Bukit Beruang", "terrace", "Jalan Bukit Beruang, Melaka (mock)", "Melaka", "Melaka",
-     "75450", 2.248600, 102.281200, "AB", 2, 10, 85),
+     "75450", 2.248600, 102.281200, ("A", "B"), 2, 10, 85),
     ("DANGA-RES", "Residensi Danga", "condominium", "Jalan Danga Bay, Johor Bahru (mock)", "Johor", "Johor Bahru",
-     "80200", 1.477900, 103.711500, "AB", 12, 4, 260),
+     "80200", 1.477900, 103.711500, ("D1", "D2"), 12, 4, 260),
     ("TELUK-CEMPEDAK", "Taman Teluk Cempedak", "semi_d", "Jalan Teluk Cempedak, Kuantan (mock)", "Pahang", "Kuantan",
-     "25050", 3.811200, 103.372800, "AB", 2, 8, 110),
+     "25050", 3.811200, 103.372800, ("A", "B"), 2, 8, 110),
     ("GURNEY-RES", "Residensi Gurney", "condominium", "Persiaran Gurney, George Town (mock)", "Pulau Pinang", "George Town",
-     "10250", 5.437400, 100.309800, "AB", 12, 4, 300),
+     "10250", 5.437400, 100.309800, ("G1", "G2"), 12, 4, 300),
 ]
 # One local contractor company per state (general trade): code -> company name
 LOCAL_COMPANY = {
@@ -119,8 +119,10 @@ DROP_COMPANY = (
 )
 
 
-def _units(groups: str, rows: int, per_row: int) -> list[tuple[str, str]]:
-    """Condos: block-floor-unit (A-12-03). Landed: street-row-house (A-01-07), the same as the other estates."""
+def _units(groups: tuple[str, ...], rows: int, per_row: int) -> list[tuple[str, str]]:
+    """Condos: block-floor-unit (K1-12-03). Landed: street-row-house (A-01-07), the same as the other estates.
+    Condo blocks get their own names (K1, D1, G1...) so no flat number repeats Residensi's (A-10-01), which the
+    tests and the bot look up by number."""
     return [(f"{g}-{r:02d}-{u:02d}", g) for g in groups for r in range(1, rows + 1) for u in range(1, per_row + 1)]
 
 
