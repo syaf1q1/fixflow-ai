@@ -20,15 +20,41 @@ Residents keep using the Telegram bot. Commands:
 
 | Command | What it does |
 |---|---|
-| `/start` | Register with unit number + one-time code from the office |
+| `/start` | Register: **Share my phone number** after confirming the office's email link (FR-47), or unit number + one-time code |
 | _(any text or photo)_ | Make a complaint or ask a question |
 | `/status` | See own tickets and their status |
 | `/renovate` | **New.** Apply for a private renovation by the owner's own contractor (Section 4.2) |
-| `/book`, `/bookings`, `/cancel BK-…` | **New (Day 8).** Book a facility (hall, BBQ, court, pool …), see and cancel your bookings (FR-42) |
+| `/book`, `/bookings`, `/cancel BK-…` | **New (Day 8).** Book a facility (hall, BBQ, court, pool …), see and cancel your bookings (FR-42). **Day 10:** in plain words with the AI booking assistant; `/stop` ends it; a receipt photo with the caption `BK-…` (FR-48) |
+| `/fees`, `/announcements`, `/contact` | **New (Day 10).** Unit balance, the office's latest announcements, the property's guardhouse and office (FR-49) |
 | `/staff <ticket no>` | **New.** "This answer did not help, I want a person." Moves an auto-replied ticket to staff |
 | `1` / `2` | **New.** After a ticket is closed: "is it fixed?" `1` = yes; `2` (or `2 <what is wrong>`) = not fixed, which reopens the ticket for staff (7 days, at most 2 reopens) |
 
+**No commands needed (FR-50):** residents can also just write, or send a **voice note** (written down by the AI and shown back as "I heard: …"): "my tickets", "book BBQ this Saturday evening for 15", "berapa yuran saya", "guardhouse number", "cancel BK-000012". Problems, emergencies and rule questions always stay complaints.
+
 Every message gets a ticket number, for example `FF-000123`, so the resident and the office talk about the same case.
+
+**Registration by email and phone (FR-47):**
+
+```text
+Office adds the resident (name, email, phone, unit, owner/tenant) on the Residents page
+    → Resident gets a one-time email link (7 days) and confirms the details
+    → In Telegram: /start → "Share my phone number"
+    → The bot matches the phone to the confirmed profile → linked to the unit and property
+Moved out → bot access ends, future bookings cancelled, tickets kept
+```
+
+**AI booking assistant (FR-48):**
+
+```text
+Resident: "/book BBQ this Saturday evening for 15"
+    → AI calls tools only: list_facilities → find_free_times (code works out free slots)
+    → Resident picks a time → AI calls make_booking → CODE checks hours, closures,
+      capacity, guests, slots and the resident's property, then saves it
+    → Booking card (ID, facility, date, time, guests, fee, deposit, status) from code
+    → Staff confirm (if needed) → resident pays and sends the receipt photo (caption BK-…)
+    → Staff mark paid; after the event refund or keep the deposit (reason sent)
+    → Reminder the day before
+```
 
 ---
 
@@ -158,6 +184,21 @@ The home page of the staff website (`frontend/app/pages/index.vue`).
 - **Timeline:** every event with time and who did it (created, AI sorted, routed, approved, assigned, contractor
   updates, closed). Stored in `complaint_events`.
 
+### Management company and JMBs (FR-45)
+| Role | Sees | Does |
+|---|---|---|
+| Manager (management company) | Every property; Portfolio is the home page | Runs properties, contracts the panel companies, adds JMB admins and managers |
+| JMB admin | Their own property (or properties) | Accounts for staff and contractors, fees settings, audit log |
+| Staff | The properties they were given | Tickets, contractors' jobs, fees, bookings, maintenance |
+| Contractor | Their company's jobs, in the properties it is contracted for | Accept, start, finish |
+
+### Several properties (FR-44)
+- Admins: Office ▾ → **Properties** – add a property (condominium or serviced apartments), make its units, give staff
+  access, deactivate or archive it. The overview shows units, open and escalated tickets and staff per property.
+- Everyone with more than one property sees a **switcher** in the top bar; the banner shows the selected property.
+  Every page (tickets, stats, units, maintenance, fees, bookings, water) shows only that property.
+- A resident's property comes from their unit, so their complaints, bookings and messages stay in it.
+
 ### Responsible staff, escalation and unit history
 - On the ticket page staff choose the **responsible staff member** (emailed; shown on the board card; "Only my
   tickets" filter) and can **escalate** with a reason. An open ticket past its due time is escalated once by itself.
@@ -200,7 +241,7 @@ board); a job that was not finished when the ticket closed is `cancelled`, so st
 
 Malaysian strata practice: the **JMB/MC maintains common property** with contractors it appoints and pays from the
 maintenance fund. **Each owner looks after their own unit** and may hire any contractor, but renovation needs the
-management's permission first. FixFlow handles both, in different ways.
+management's permission first. HuniOne handles both, in different ways.
 
 ### 4.1 JMB-appointed contractors (common area)
 For: lifts, corridor lights, common pipes, pool, gates, cleaning, guarding.
@@ -242,7 +283,7 @@ For: work inside a unit (repairs, renovation, kitchen, tiles, air-conditioning).
 
 - The owner's contractor **does not get a website login**. The JMB does not manage or pay them; it only gives
   permission and checks that house rules are followed.
-- Payments (deposit) happen at the office. FixFlow only records "deposit paid: yes/no" (no payments in the system).
+- Payments (deposit) happen at the office. HuniOne only records "deposit paid: yes/no" (no payments in the system).
 
 ### Summary
 
@@ -251,7 +292,7 @@ For: work inside a unit (repairs, renovation, kitchen, tiles, air-conditioning).
 | Area | Common property | Inside the unit |
 | Who chooses and pays | JMB (maintenance fund) | Owner |
 | Website login | Yes (role `contractor`) | No |
-| FixFlow's job | Assign, track, close the ticket | Give permission (permit), check rules, track deposit |
+| HuniOne's job | Assign, track, close the ticket | Give permission (permit), check rules, track deposit |
 | Route | B (staff) | A (reply by Rule 7.1) or C (renovation approval) |
 
 ---

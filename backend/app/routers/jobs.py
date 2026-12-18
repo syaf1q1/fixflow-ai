@@ -18,6 +18,7 @@ from sqlalchemy import Connection, text
 from app import photos
 from app.audit import audit
 from app.bot.handlers import MESSAGES, ticket_no
+from app.bot.resident_language import for_resident
 from app.bot.telegram_api import send_message
 from app.config import load_settings
 from app.db import get_db, get_engine
@@ -44,9 +45,10 @@ FINISHED_TICKET = ("closed", "rejected")
 _JOBS_SQL = """
 SELECT j.id, j.complaint_id, j.status, j.contractor_note, j.photo_path IS NOT NULL AS has_photo, j.updated_at,
        c.complaint_type, c.urgency, c.location, c.job_note, c.created_at, c.sla_due_at, c.status AS ticket_status,
-       u.unit_no, u.block, count(*) OVER () AS total_count
+       u.unit_no, u.block, p.name AS property, count(*) OVER () AS total_count
 FROM jobs j
 JOIN complaints c ON c.id = j.complaint_id
+JOIN properties p ON p.id = c.property_id  -- FR-44: a company may work for several properties
 LEFT JOIN residents r ON r.id = c.resident_id
 LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id)
 WHERE j.company_id = :company AND (CAST(:state AS text) IS NULL
@@ -96,6 +98,7 @@ def my_jobs(state: Literal["open", "finished"] | None = None, page: int | None =
             "type": r["complaint_type"],
             "urgency": r["urgency"],
             "where": where_text(r["unit_no"], r["block"], r["location"]),
+            "property": r["property"],
             # The office's due time for the ticket (app/sla.py). Overdue only while still open.
             "due_at": due_time(r["created_at"], r["urgency"], r["sla_due_at"]),
             "overdue": r["status"] in OPEN_JOB_STATUSES and is_overdue(r["created_at"], r["urgency"],
@@ -187,7 +190,7 @@ async def _tell(chat_id: int | None, message: str, ticket: str) -> bool:
     if chat_id is None:
         return False
     try:
-        await send_message(chat_id, message)
+        await send_message(chat_id, await for_resident(chat_id, message))  # FR-51: + Mandarin/Tamil copy
         return True
     except httpx.HTTPError as error:
         logger.warning("Message for %s not sent: %s", ticket, type(error).__name__)

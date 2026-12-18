@@ -1,7 +1,7 @@
 // Login state for the staff website. The login itself is an httpOnly cookie set by the backend,
 // so page scripts never see the token (not stored in localStorage).
 
-export type Role = 'staff' | 'contractor' | 'admin'
+export type Role = 'staff' | 'contractor' | 'admin' | 'manager' // manager = the management company (FR-45)
 
 export interface SessionUser {
   id: number
@@ -18,7 +18,8 @@ export function useApi() {
 
 /** The first page for each role after login. */
 export function homeFor(role: Role): string {
-  return role === 'contractor' ? '/jobs' : '/'
+  if (role === 'contractor') return '/jobs'
+  return role === 'manager' ? '/portfolio' : '/'
 }
 
 /** The backend's message ("Wrong email or password.") or a fallback for anything else. */

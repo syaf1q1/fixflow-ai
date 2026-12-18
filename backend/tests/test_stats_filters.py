@@ -150,7 +150,7 @@ def test_dates_are_checked_and_only_staff_can_export(clients):
     staff = clients["staff"]
     assert staff.get("/stats", params={"date_from": "2026-12-10", "date_to": "2026-12-01"}).status_code == 422
     assert staff.get("/stats", params={"date_from": "2025-01-01", "date_to": "2026-12-31"}).status_code == 422
-    assert staff.get("/stats", params={"block": "C"}).status_code == 422
+    assert staff.get("/stats", params={"block": "AB"}).status_code == 422  # one letter only
     assert clients["contractor"].get("/stats/export.csv").status_code == 403
     assert TestClient(app).get("/stats/export.csv").status_code == 401
 
@@ -161,7 +161,7 @@ def test_csv_has_no_resident_details_and_is_audited(clients):
     response = staff.get("/stats/export.csv", params={"block": "A", "days": 1})
     for private in ("A-18-05", "Filter test", str(RESIDENT_A)):  # unit, complaint text, Telegram id
         assert private not in response.text
-    assert 'filename="fixflow-tickets-' in response.headers["content-disposition"]
+    assert 'filename="hunione-tickets-' in response.headers["content-disposition"]
     with get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM audit_log a JOIN staff_users s ON s.id = a.actor_id "
                                  "WHERE a.action = 'export_stats' AND s.email = :e"),

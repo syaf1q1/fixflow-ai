@@ -29,15 +29,17 @@ interface Stats {
 
 const PERIODS = [7, 30, 90]
 const URGENCY_LABELS: Record<string, string> = { emergency: 'Emergency', high: 'High', normal: 'Normal', low: 'Low' }
-const BLOCK_LABELS: Record<string, string> = { A: 'Block A', B: 'Block B', not_set: 'No unit given (logged by staff)' }
 
 const TYPES = ['plumbing', 'electrical', 'lift', 'security', 'cleanliness', 'facilities', 'noise', 'renovation', 'other']
 
+const { areaLabel, areaCodes } = usePropertyAreas()
 const api = useApi()
 // A preset (days) OR a date range: picking one clears the other.
 const period = reactive({ days: 30 as number | null, from: '', to: '' })
 const filters = reactive({ block: '', type: '', urgency: '', status: '', company: '' })
 const stats = ref<Stats | null>(null)
+const blockLabels = computed(() => Object.fromEntries((stats.value?.by_block ?? []).map(({ key }) =>
+  [key, key === 'not_set' ? 'No unit given (logged by staff)' : areaLabel.value + ' ' + key])))
 const error = ref('')
 const showTable = ref(false)
 const exporting = ref(false)
@@ -90,7 +92,7 @@ async function downloadCsv() {
     const file = await api<Blob>('/stats/export.csv', { query: query.value, responseType: 'blob' })
     const link = document.createElement('a')
     link.href = URL.createObjectURL(file)
-    link.download = `fixflow-tickets-${stats.value?.from}-to-${stats.value?.to}.csv`
+    link.download = `hunione-tickets-${stats.value?.from}-to-${stats.value?.to}.csv`
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   } catch (e) {
@@ -104,7 +106,6 @@ function printPage() {
   window.print()
 }
 
-const busiest = computed(() => Math.max(1, ...(stats.value?.per_day.map(d => d.count) ?? [1])))
 const pct = (value: number | null) => value === null ? '–' : `${value}%`
 const dayLabel = (day: string) => new Date(`${day}T00:00:00+08:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', timeZone: 'Asia/Kuala_Lumpur' })
 function hours(value: number): string {
@@ -117,15 +118,16 @@ function hours(value: number): string {
   <section>
     <div class="page-head">
       <div>
+        <p class="eyebrow">Performance</p>
         <h1>Stats</h1>
         <p class="hint">
           {{ stats ? dayLabel(stats.from) : '…' }} – {{ stats ? dayLabel(stats.to) : '…' }} (Malaysia time)<template v-if="stats?.filters.length">
-            · {{ stats.filters.join(' · ') }}</template>. Counts only – no resident details.
+            · {{ stats.filters.map(label => label.replace(/^Block /, areaLabel + ' ')).join(' · ') }}</template>. Counts only – no resident details.
         </p>
       </div>
       <div class="buttons no-print">
         <button type="button" class="secondary" :disabled="exporting || !stats" @click="downloadCsv">
-          <FlowIcon name="clipboard" />{{ exporting ? 'Preparing…' : 'Download CSV' }}
+          <FlowIcon name="download" />{{ exporting ? 'Preparing…' : 'Download CSV' }}
         </button>
         <button type="button" class="secondary" :disabled="!stats" @click="printPage"><FlowIcon name="ticket" />Print / PDF</button>
       </div>
@@ -140,8 +142,8 @@ function hours(value: number): string {
       </div>
       <label class="field">From <input v-model="period.from" type="date" aria-label="From date" :max="period.to || undefined" @change="range"></label>
       <label class="field">To <input v-model="period.to" type="date" aria-label="To date" :min="period.from || undefined" @change="range"></label>
-      <label class="field">Block
-        <select v-model="filters.block"><option value="">All blocks</option><option value="A">Block A</option><option value="B">Block B</option></select>
+      <label class="field">{{ areaLabel }}
+        <select v-model="filters.block"><option value="">All {{ areaLabel.toLowerCase() }}s</option><option v-for="code in areaCodes" :key="code" :value="code">{{ areaLabel }} {{ code }}</option></select>
       </label>
       <label class="field">Type
         <select v-model="filters.type">
@@ -204,17 +206,7 @@ function hours(value: number): string {
             {{ showTable ? 'Show chart' : 'Show as table' }}
           </button>
         </div>
-        <div v-if="!showTable" class="days" :style="{ '--n': stats.per_day.length }" role="img"
-             :aria-label="`Reports per day, highest ${busiest}`">
-          <span class="axis">{{ busiest }}</span>
-          <div class="plot">
-            <span v-for="d in stats.per_day" :key="d.day" class="day" :title="`${dayLabel(d.day)}: ${d.count} report${d.count === 1 ? '' : 's'}`">
-              <span class="day-fill" :style="{ height: `${100 * d.count / busiest}%` }" />
-            </span>
-          </div>
-          <span class="axis bottom">{{ dayLabel(stats.from) }}</span>
-          <span class="axis bottom end">{{ dayLabel(stats.to) }}</span>
-        </div>
+        <ReportChart v-if="!showTable" :days="stats.per_day" />
         <table v-else>
           <thead><tr><th>Day</th><th>Reports</th></tr></thead>
           <tbody>
@@ -228,9 +220,9 @@ function hours(value: number): string {
         <div class="card"><h2><FlowIcon name="send" />By route (decided by code) <small class="basis">by report date</small></h2><StatBars :rows="stats.by_route" :labels="ROUTE_LABELS" /></div>
         <div class="card"><h2><FlowIcon name="siren" />By urgency <small class="basis">by report date</small></h2><StatBars :rows="stats.by_urgency" :labels="URGENCY_LABELS" /></div>
         <div class="card">
-          <h2><FlowIcon name="building" />By block and channel <small class="basis">by report date</small></h2>
-          <h3>Block</h3>
-          <StatBars :rows="stats.by_block" :labels="BLOCK_LABELS" />
+          <h2><FlowIcon name="building" />By {{ areaLabel.toLowerCase() }} and channel <small class="basis">by report date</small></h2>
+          <h3>{{ areaLabel }}</h3>
+          <StatBars :rows="stats.by_block" :labels="blockLabels" />
           <h3>How it reached the office</h3>
           <StatBars :rows="stats.by_source" :labels="SOURCE_LABELS" />
         </div>
@@ -284,43 +276,37 @@ function hours(value: number): string {
 
 <style scoped>
 section { display: grid; gap: var(--gap); }
+.stat-filters > * + * { margin-top: 0; }
 .periods { display: flex; gap: 6px; flex-wrap: wrap; }
 .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap); }
 .tile { display: grid; gap: 4px; align-content: start; }
-.tile strong { font-size: clamp(24px, 2.2vw, 32px); line-height: 1.15; font-weight: 800; letter-spacing: -.02em; }
+.tile strong { font-size: clamp(21px, 1.85vw, 29px); line-height: 1.15; font-weight: 800; letter-spacing: -.02em; }
 .tile > * + * { margin-top: 0; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.basis { font-size: 12.5px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
-.tile small { font-size: 11.5px; }
+.basis { font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.tile small { font-size: 14px; }
 .stat-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
-.stat-filters .field { display: grid; gap: 4px; font-size: 13px; }
-.stat-filters input, .stat-filters select { min-width: 140px; }
+.stat-filters .field { flex: 1 1 145px; min-width: 0; display: grid; gap: 4px; font-size: 14px; }
+.stat-filters input, .stat-filters select { min-width: 0; width: 100%; }
+@container workspace (max-width: 540px) {
+  .periods { width: 100%; }
+  .periods button { font-size: 13.5px; padding-inline: 5px; flex: 1; }
+}
 /* Print / Save as PDF: the numbers and charts only, with the period and filters in the heading. */
 @media print {
-  :global(header.topbar), :global(.banner), .no-print { display: none !important; }
+  .no-print { display: none !important; }
   .tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card { break-inside: avoid; box-shadow: none; }
-  .day-fill, :global(.fill) { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  :global(.fill) { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
-h3 { color: var(--muted); font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; }
-.days { display: grid; grid-template-columns: 32px 1fr 1fr; grid-template-rows: 160px auto; column-gap: 8px; }
-.axis { font-size: 12px; color: var(--muted); }
-.axis.bottom { grid-row: 2; grid-column: 2; padding-top: 4px; }
-.axis.bottom.end { grid-column: 3; text-align: right; }
-.plot {
-  grid-row: 1; grid-column: 2 / 4; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 2px;
-  align-items: end; border-bottom: 1px solid var(--line); background: linear-gradient(var(--line), var(--line)) top / 100% 1px no-repeat;
-}
-.day { height: 100%; display: flex; align-items: flex-end; border-radius: 4px 4px 0 0; }
-.day:hover { background: var(--soft); }
-.day-fill { display: block; width: 100%; max-width: 28px; margin-inline: auto; background: var(--accent); border-radius: 4px 4px 0 0; }
-td.late { color: var(--red); font-weight: 650; }
-td.good { color: var(--success); font-weight: 650; }
+h3 { color: var(--muted); font-size: 14px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; }
+td.late { color: var(--red); font-weight: 500; }
+td.good { color: var(--success); font-weight: 500; }
 td .icon { width: 15px; height: 15px; }
 th, td { padding: 10px 12px; }
 .error { color: var(--red); }
-@media (max-width: 1200px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 860px) { .tiles, .grid { grid-template-columns: minmax(0, 1fr); } }
+@container workspace (max-width: 1000px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container workspace (max-width: 750px) { .tiles, .grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

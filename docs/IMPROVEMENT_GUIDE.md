@@ -1,10 +1,10 @@
-# FixFlow AI improvement guide
+# HuniOne improvement guide
 
 **Roadmap for condominium management · 16 December 2026**
 
-FixFlow already handles Telegram complaints, AI triage, contractor jobs, resident feedback, renovations and reporting for one condominium. This guide turns the handwritten ideas into **12 improvements across five development phases**.
+HuniOne already handles Telegram complaints, AI triage, contractor jobs, resident feedback, renovations and reporting for one condominium. This guide turns the handwritten ideas into **12 improvements across five development phases**.
 
-**Start with ticket pagination.** FixFlow currently selects up to 200 recent complaints before sorting them by urgency. An older open emergency can fall outside that selection. Fix the ordering and pagination together so the first page shows the work that needs attention most.
+**Start with ticket pagination.** HuniOne currently selects up to 200 recent complaints before sorting them by urgency. An older open emergency can fall outside that selection. Fix the ordering and pagination together so the first page shows the work that needs attention most.
 
 Use the checkboxes to track implementation. Mark an item complete after its **Test** passes. **Partial** means some of the functionality exists. **New** means the proposed module is outside the original one-week build. All schedules, names and amounts below are examples.
 
@@ -48,14 +48,14 @@ Ticket Board columns already have page controls. They only page through records 
 
 ## B. Properties and staff
 
-### 3. Multi-property management · New
+### 3. Multi-property management · Done (17 Dec 2026, FR-44)
 
 The current banner shows **Residensi**, two blocks and 200 units. Replace these fixed values with the selected property's details.
 
-- [ ] Let authorised managers add, edit, activate, deactivate and archive properties. Keep historical records when a property leaves management.
-- [ ] Support residential condominiums and serviced apartments. Configure blocks, units, house rules, facilities, contractor panels and billing arrangements per property.
-- [ ] Add a property switcher and a management overview. Enforce property access on every request, including search, exports, photos and Telegram updates.
-- [ ] Assign existing records to Residensi during migration. Check that ticket numbers, owners, photos and job histories still match.
+- [x] Let authorised managers add, edit, activate, deactivate and archive properties. Keep historical records when a property leaves management.
+- [x] Support residential condominiums and serviced apartments. Configure blocks, units, house rules, facilities, contractor panels and billing arrangements per property.
+- [x] Add a property switcher and a management overview. Enforce property access on every request, including search, exports, photos and Telegram updates.
+- [x] Assign existing records to Residensi during migration. Check that ticket numbers, owners, photos and job histories still match.
 
 **Example management structure**
 
@@ -73,17 +73,19 @@ Management company
 
 **Test** — Create the same unit number in two demo properties. A manager with access to both can switch between them. Staff assigned only to Residensi cannot open the other property's records, even with a direct link.
 
-### 4. Staff management and escalation · Mostly done (16 Dec 2026, FR-37)
+**Result** — Passing: `backend/tests/test_properties.py`. Notes: house rules and the contractor panel are still shared by all properties (one list each); an inactive property is labelled but not yet blocked from new tickets.
 
-Admins can already invite staff and contractor accounts. Staff can assign contractors, and FixFlow sends job updates and overdue reminders.
+### 4. Staff management and escalation · Done (FR-37, FR-44)
 
-- [ ] Add property-level roles for managers and staff. Allow managers to add, transfer, deactivate or remove staff access while keeping the audit history.
+Admins can already invite staff and contractor accounts. Staff can assign contractors, and HuniOne sends job updates and overdue reminders.
+
+- [x] Add property-level roles for managers and staff. Allow managers to add, transfer, deactivate or remove staff access while keeping the audit history.
 - [x] Assign an internal staff member to each complaint. Show who is responsible while a contractor is working.
 - [x] Let staff escalate a case manually. Set rules for unassigned or overdue work and record the reason, recipient and time in the timeline.
 
 **Test** — Leave a demo ticket unassigned past its configured deadline. Confirm the responsible manager receives one escalation and can assign it to a staff member. Remove that person's property access and verify the change.
 
-**Result** — Passing except the last sentence: `backend/tests/test_office.py`. Property access (first bullet) needs multi-property (item 3); admins can already lock or change accounts on the Accounts page.
+**Result** — Passing: `backend/tests/test_office.py` and, for removing property access, `backend/tests/test_properties.py`. Managers (admins) give or remove staff access per property on the Properties page (audited).
 
 ## C. Finance and billing
 
@@ -170,13 +172,13 @@ Reuse the existing email service. Billing reminders need their own schedule, bal
 
 ## E. Residents and unit history
 
-### 10. First-time resident registration · Partial
+### 10. First-time resident registration · Done (FR-47, 17 Dec 2026)
 
 Residents currently register in Telegram with a unit number and a one-time code. Website account invitations already use email verification.
 
-- [ ] Add resident invitations by email. Link each invitation to the correct property and unit, with an expiry time and one-time use.
-- [ ] Collect the resident's name, email, phone number, property, block, unit and owner or tenant status. Show registration status to authorised staff.
-- [ ] Link the verified profile to Telegram. Keep the current registration code option during rollout and provide a way to end access when occupants change.
+- [x] Add resident invitations by email. Link each invitation to the correct property and unit, with an expiry time and one-time use.
+- [x] Collect the resident's name, email, phone number, property, block, unit and owner or tenant status. Show registration status to authorised staff.
+- [x] Link the verified profile to Telegram. Keep the current registration code option during rollout and provide a way to end access when occupants change.
 
 **Proposed registration flow**
 
@@ -192,7 +194,7 @@ Admin selects property and unit
 
 ### 11. Unit and complaint history · Done for one property (16 Dec 2026, FR-38)
 
-FixFlow already records a timeline on each ticket. A unit history would bring related tickets together for authorised staff.
+HuniOne already records a timeline on each ticket. A unit history would bring related tickets together for authorised staff.
 
 - [x] Search by property, block and unit. Show previous complaints, repair notes, assigned companies, attachments, closure dates and reopened cases. *(By unit; the property choice comes with item 3.)*
 - [x] Distinguish the reporting unit from the actual fault location. Flag repeated problems for staff review.
@@ -216,8 +218,8 @@ FixFlow already records a timeline on each ticket. A unit history would bring re
 | --- | --- | --- |
 | Text | Stored and classified | Preserve the original message and current routing |
 | Photo | JPEG or PNG stored for staff review | Support multiple photos and optional AI image analysis |
-| Video | No complaint video workflow | Validate, compress and provide playback for authorised staff |
-| Voice | No transcription workflow | Transcribe Malay and English speech, show the text and allow corrections |
+| Video | **Done in part (FR-52, 17 Dec 2026):** what is said in a video is written down and handled like text (the video is not kept) | Validate, compress and provide playback for authorised staff |
+| Voice | **Done (FR-50, 17 Dec 2026):** transcribed (Malay and English), shown back to the resident, then handled like typed text | Transcribe Malay and English speech, show the text and allow corrections |
 
 - [ ] Link each attachment to its ticket. Store media in protected file storage and keep the file reference, type, size and upload time in the database.
 - [ ] Apply access checks, size limits and retention rules to every attachment. Mask personal data before sending text to the AI.
@@ -227,7 +229,7 @@ FixFlow already records a timeline on each ticket. A unit history would bring re
 
 ```text
 Resident sends text, a photo, a video or a voice note
-    → FixFlow saves the report and links the evidence
+    → HuniOne saves the report and links the evidence
     → Emergency checks and AI triage route the ticket
     → Staff review the case and assign a contractor if needed
     → Contractor records the work
@@ -242,7 +244,7 @@ Resident sends text, a photo, a video or a voice note
 Show only the pages and properties available to the signed-in role. Keep the Ticket Board as the main staff workspace and build the new reports from the existing Stats page.
 
 ```text
-FixFlow AI
+HuniOne
 ├── Dashboard
 ├── Properties
 ├── Tickets

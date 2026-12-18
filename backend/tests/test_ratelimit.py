@@ -40,7 +40,7 @@ def test_flooding_user_gets_one_warning_and_nothing_is_saved(monkeypatch):
 
     monkeypatch.setattr(handlers, "send_message", fake_send)
     limit = load_settings().messages_per_minute
-    update = {"message": {"chat": {"id": USER, "type": "private"}, "from": {"id": USER}, "text": "hello"}}
+    update = {"message": {"chat": {"id": USER, "type": "private"}, "from": {"id": USER}, "text": "lift broken"}}
     for _ in range(limit + 3):
         asyncio.run(handlers.handle_update(update))
     # USER is not registered: the first `limit` messages get "not registered", then one warning, then silence.

@@ -15,23 +15,26 @@ from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
 from app.escalation import escalate, send_all, send_owner_email, ticket_no
 from app.job_emails import send_quietly, staff_address, ticket_page
+from app.properties import current_property, ticket_access
 
 staff_only = require_roles("staff", "admin")
-router = APIRouter(tags=["office"], dependencies=[Depends(staff_only)])
+router = APIRouter(tags=["office"], dependencies=[Depends(staff_only), Depends(ticket_access)])  # FR-44
 
 FINISHED = ("closed", "rejected", "linked")
-_UNIT = re.compile(r"^[AB]-\d{2}-\d{2}$")
+_UNIT = re.compile(r"^[A-Z]-\d{2}-\d{2}$")  # A-12-03; landed: street-row-house
 REPEAT_DAYS = 90  # the same kind of problem INSIDE one unit twice within 90 days is flagged for staff
 
 
 # ---- FR-37: responsible staff and escalation ----
 
 @router.get("/office/staff")
-def staff_list(conn: Connection = Depends(get_db)) -> list[dict[str, Any]]:
-    """Who can be made responsible: verified staff and admin accounts that are not locked."""
+def staff_list(conn: Connection = Depends(get_db), property_id: int = Depends(current_property)) -> list[dict[str, Any]]:
+    """Who can be made responsible: the management company, and staff and JMB admins of the selected property."""
     rows = conn.execute(text(
-        "SELECT id, email, role FROM staff_users WHERE role IN ('staff', 'admin') AND email_verified "
-        "AND (locked_until IS NULL OR locked_until < now()) ORDER BY role DESC, email")).mappings().all()
+        "SELECT id, email, role FROM staff_users s WHERE email_verified "
+        "AND (role = 'manager' OR (role IN ('staff', 'admin') AND EXISTS (SELECT 1 FROM property_access a "
+        "WHERE a.staff_id = s.id AND a.property_id = :p))) "
+        "AND (locked_until IS NULL OR locked_until < now()) ORDER BY role DESC, email"), {"p": property_id}).mappings().all()
     return [dict(r) for r in rows]
 
 
@@ -63,8 +66,11 @@ def _set_owner(conn: Connection, complaint_id: int, body: OwnerIn, background: B
     _open_ticket(conn, complaint_id)
     email = None
     if body.staff_id is not None:
-        email = conn.execute(text("SELECT email FROM staff_users WHERE id = :s AND role IN ('staff', 'admin') "
-                                  "AND email_verified"), {"s": body.staff_id}).scalar()
+        email = conn.execute(text(  # FR-44: staff must have access to the ticket's property
+            "SELECT s.email FROM staff_users s, complaints c WHERE s.id = :s AND c.id = :c AND s.email_verified "
+            "AND (s.role = 'manager' OR (s.role IN ('staff', 'admin') AND EXISTS (SELECT 1 FROM property_access a "
+            "WHERE a.staff_id = s.id AND a.property_id = c.property_id)))"),
+            {"s": body.staff_id, "c": complaint_id}).scalar()
         if email is None:
             raise HTTPException(status_code=422, detail="Pick a staff or admin account.")
     conn.execute(text("UPDATE complaints SET owner_id = :s WHERE id = :c"), {"s": body.staff_id, "c": complaint_id})
@@ -111,15 +117,16 @@ def _responsibility(location: str | None, company: str | None) -> str:
 
 
 @router.get("/units/{unit_no}/history")
-def unit_history(unit_no: str, conn: Connection = Depends(get_db),
-                 user: CurrentUser = Depends(staff_only)) -> dict[str, Any]:
+def unit_history(unit_no: str, conn: Connection = Depends(get_db), user: CurrentUser = Depends(staff_only),
+                 property_id: int = Depends(current_property)) -> dict[str, Any]:
     """Every ticket reported from this unit (by any resident who lived there, or logged by staff), newest first.
     Joined reports point to their main building ticket. No names, Telegram ids or message text of past residents:
     only the facts of each case."""
     unit = unit_no.strip().upper()
     if not _UNIT.match(unit):
         raise HTTPException(status_code=422, detail="Use a unit like A-12-03.")
-    found = conn.execute(text("SELECT id, block FROM units WHERE unit_no = :u"), {"u": unit}).first()
+    found = conn.execute(text("SELECT id, block FROM units WHERE unit_no = :u AND property_id = :p"),
+                         {"u": unit, "p": property_id}).first()  # FR-44: this property's unit
     if found is None:
         raise HTTPException(status_code=404, detail="Unit not found.")
     rows = conn.execute(text(

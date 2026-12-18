@@ -15,9 +15,26 @@ export default defineNuxtConfig({
   app: {
     head: {
       htmlAttrs: { lang: 'en' },
-      title: 'FixFlow AI · Residensi',
-      link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }], // the FixFlow logo (public/favicon.svg)
+      title: 'HuniOne',
+      link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg?v=amber' }], // the HuniOne logo (public/favicon.svg)
     },
   },
   typescript: { strict: true },
+  vite: {
+    // The bundler's "plugins took most of the build time" note is about Vue compiling the pages: normal, not a fault.
+    build: { rolldownOptions: { checks: { pluginTimings: false } } },
+    plugins: [{
+      // Nuxt 4.7 still passes Vite's old css.devSourcemap option, so every build warned "deprecated". Move it to the
+      // new name (dev.sourcemap.css) before Vite reads it. Remove this when Nuxt stops sending the old option.
+      name: 'hunione-css-sourcemap-option',
+      enforce: 'pre',
+      config(config: { css?: { devSourcemap?: boolean }, dev?: { sourcemap?: Record<string, unknown> } }) {
+        if (config.css && 'devSourcemap' in config.css) {
+          const css = config.css.devSourcemap
+          delete config.css.devSourcemap
+          config.dev = { ...config.dev, sourcemap: { ...config.dev?.sourcemap, css } }
+        }
+      },
+    }],
+  },
 })

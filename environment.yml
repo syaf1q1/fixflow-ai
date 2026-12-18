@@ -1,4 +1,4 @@
-# Anaconda environment for the FixFlow backend.
+# Anaconda environment for the HuniOne backend.
 # Create:   conda env create -f environment.yml
 # Use:      conda activate fixflow
 # Update:   conda env update -f environment.yml --prune

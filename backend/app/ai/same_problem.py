@@ -66,6 +66,7 @@ def find_candidates(conn: Connection, complaint_id: int, complaint_type: str) ->
             "AND l.status = 'linked') AS reports FROM complaints c "
             "WHERE c.id <> :me AND c.same_as IS NULL AND c.status = ANY(:open) AND c.location = 'common_area' "
             "AND c.complaint_type = :type AND c.job_note IS NOT NULL "
+            "AND c.property_id = (SELECT property_id FROM complaints WHERE id = :me) "  # FR-44: same property only
             "AND c.created_at > now() - make_interval(hours => :h) ORDER BY c.created_at DESC LIMIT :n"
         ),
         {"me": complaint_id, "open": list(OPEN_FOR_LINKING), "type": complaint_type, "h": WINDOW_HOURS,

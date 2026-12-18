@@ -28,6 +28,8 @@ def db():
         pytest.skip("Database not running (docker compose ... up -d db)")
     yield get_engine()
     with get_engine().begin() as conn:
+        conn.execute(text("DELETE FROM property_access WHERE staff_id IN (SELECT id FROM staff_users WHERE email LIKE :d)"),
+                     {"d": "%" + DOMAIN})
         conn.execute(text("DELETE FROM staff_users WHERE email LIKE :d"), {"d": "%" + DOMAIN})
 
 
@@ -35,7 +37,7 @@ def db():
 def outbox(monkeypatch):
     """Collects the emails instead of sending them.
 
-    With real SMTP in .env (SMTP_USER set), FixFlow never mails a reserved test domain like @test-acct.fixflow.test.
+    With real SMTP in .env (SMTP_USER set), HuniOne never mails a reserved test domain like @test-acct.fixflow.test.
     These fake senders deliver nowhere, so the tests let every address through (one test turns it off again)."""
     monkeypatch.setattr("app.routers.auth.can_deliver", lambda address: True)
     sent: list[dict[str, str]] = []
@@ -47,12 +49,16 @@ def outbox(monkeypatch):
 def make_user(engine, name: str, role: str = "staff") -> tuple[int, str]:
     email = name + DOMAIN
     with engine.begin() as conn:
+        conn.execute(text("DELETE FROM property_access WHERE staff_id IN (SELECT id FROM staff_users WHERE email = :e)"),
+                     {"e": email})
         conn.execute(text("DELETE FROM staff_users WHERE email = :e"), {"e": email})
         user_id = conn.execute(
             text("INSERT INTO staff_users (email, password_hash, role, email_verified) VALUES (:e, :p, :r, true) "
                  "RETURNING id"),
             {"e": email, "p": hash_password(PASSWORD), "r": role},
         ).scalar_one()
+        if role in ("staff", "admin"):  # both work in Residensi: a JMB admin manages only their own property's staff
+            conn.execute(text("INSERT INTO property_access (staff_id, property_id) VALUES (:u, 1)"), {"u": user_id})
     clear_reset_limit(email)
     return user_id, email
 

@@ -1,4 +1,4 @@
--- FixFlow AI database tables. Runs once when the PostgreSQL container is first created.
+-- HuniOne database tables. Runs once when the PostgreSQL container is first created.
 CREATE EXTENSION IF NOT EXISTS vector;
 
 -- Condo units (seeded: one mock condo, about 200 units, e.g. 'A-12-03')
@@ -162,7 +162,7 @@ CREATE TABLE renovation_applications (
     status             VARCHAR(20) NOT NULL DEFAULT 'waiting_approval'
         CHECK (status IN ('waiting_approval', 'approved', 'rejected', 'in_progress', 'completed', 'deposit_refunded')),
     permit_no          VARCHAR(20) UNIQUE,     -- shown at the guardhouse (Rule 1.4)
-    deposit_paid       BOOLEAN NOT NULL DEFAULT false,  -- paid at the office; no payments in FixFlow
+    deposit_paid       BOOLEAN NOT NULL DEFAULT false,  -- paid at the office; no payments in HuniOne
     reviewed_by        INT REFERENCES staff_users(id),
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -332,3 +332,312 @@ CREATE TABLE water_reading_changes (
     changed_by   INT NOT NULL REFERENCES staff_users(id),
     changed_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- FR-44: several properties (the same statements as db/migrations/011_day9_multi_property.sql)
+CREATE TABLE IF NOT EXISTS properties (
+    id           SERIAL PRIMARY KEY,
+    code         VARCHAR(20) NOT NULL UNIQUE,          -- short name, e.g. RESIDENSI
+    name         VARCHAR(80) NOT NULL,
+    kind         VARCHAR(20) NOT NULL DEFAULT 'condominium' CHECK (kind IN ('condominium', 'serviced_apartment')),
+    address      VARCHAR(200),
+    active       BOOLEAN NOT NULL DEFAULT true,        -- inactive: still visible, nothing new can be added
+    archived_at  TIMESTAMPTZ,                          -- left our management: history kept, hidden from switchers
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO properties (id, code, name, kind) VALUES (1, 'RESIDENSI', 'Residensi', 'condominium') ON CONFLICT (id) DO NOTHING;
+SELECT setval('properties_id_seq', GREATEST((SELECT max(id) FROM properties), 1));
+
+CREATE TABLE IF NOT EXISTS property_access (            -- which properties a STAFF account may open
+    staff_id     INT NOT NULL REFERENCES staff_users(id) ON DELETE CASCADE,
+    property_id  INT NOT NULL REFERENCES properties(id),
+    granted_by   INT REFERENCES staff_users(id) ON DELETE SET NULL,
+    granted_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (staff_id, property_id)
+);
+ALTER TABLE property_access DROP CONSTRAINT IF EXISTS property_access_granted_by_fkey;
+ALTER TABLE property_access ADD CONSTRAINT property_access_granted_by_fkey
+    FOREIGN KEY (granted_by) REFERENCES staff_users(id) ON DELETE SET NULL;
+-- Every existing staff account keeps working: it gets Residensi.
+INSERT INTO property_access (staff_id, property_id) SELECT id, 1 FROM staff_users WHERE role = 'staff'
+ON CONFLICT DO NOTHING;
+
+ALTER TABLE units ADD COLUMN IF NOT EXISTS property_id INT NOT NULL DEFAULT 1 REFERENCES properties(id);
+ALTER TABLE units DROP CONSTRAINT IF EXISTS units_unit_no_key;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'units_property_unit_key') THEN
+        ALTER TABLE units ADD CONSTRAINT units_property_unit_key UNIQUE (property_id, unit_no);
+    END IF;
+END $$;
+
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS property_id INT REFERENCES properties(id);
+UPDATE complaints SET property_id = 1 WHERE property_id IS NULL;
+ALTER TABLE complaints ALTER COLUMN property_id SET NOT NULL;
+CREATE INDEX IF NOT EXISTS complaints_property_idx ON complaints (property_id, status);
+-- A new ticket takes the property of its unit (the resident's unit, or the unit staff typed). Tickets without a unit
+-- (common-area reports logged by staff, scheduled maintenance) are given the property by the code.
+CREATE OR REPLACE FUNCTION complaints_set_property() RETURNS trigger AS $$
+BEGIN
+    IF NEW.property_id IS NULL THEN
+        SELECT u.property_id INTO NEW.property_id FROM units u
+        WHERE u.id = COALESCE(NEW.unit_id, (SELECT r.unit_id FROM residents r WHERE r.id = NEW.resident_id));
+    END IF;
+    RETURN NEW;  -- still NULL: the NOT NULL rule refuses the ticket, like any other missing value
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS complaints_property ON complaints;
+CREATE TRIGGER complaints_property BEFORE INSERT ON complaints FOR EACH ROW EXECUTE FUNCTION complaints_set_property();
+
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS property_id INT NOT NULL DEFAULT 1 REFERENCES properties(id);
+ALTER TABLE facilities ADD COLUMN IF NOT EXISTS property_id INT NOT NULL DEFAULT 1 REFERENCES properties(id);
+ALTER TABLE facilities DROP CONSTRAINT IF EXISTS facilities_code_key;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'facilities_property_code_key') THEN
+        ALTER TABLE facilities ADD CONSTRAINT facilities_property_code_key UNIQUE (property_id, code);
+    END IF;
+END $$;
+
+-- Fee and water settings per property (one row each).
+ALTER TABLE fee_settings ADD COLUMN IF NOT EXISTS property_id INT REFERENCES properties(id);
+UPDATE fee_settings SET property_id = 1 WHERE property_id IS NULL;
+ALTER TABLE fee_settings DROP CONSTRAINT IF EXISTS fee_settings_id_check;
+ALTER TABLE fee_settings ALTER COLUMN id DROP DEFAULT;
+CREATE SEQUENCE IF NOT EXISTS fee_settings_id_seq OWNED BY fee_settings.id;
+SELECT setval('fee_settings_id_seq', GREATEST((SELECT max(id) FROM fee_settings), 1));
+ALTER TABLE fee_settings ALTER COLUMN id SET DEFAULT nextval('fee_settings_id_seq');
+ALTER TABLE fee_settings ALTER COLUMN property_id SET NOT NULL;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fee_settings_property_key') THEN
+        ALTER TABLE fee_settings ADD CONSTRAINT fee_settings_property_key UNIQUE (property_id);
+    END IF;
+END $$;
+
+-- FR-45: the management company, landed estates and contractor contracts (as migration 012)
+ALTER TABLE staff_users DROP CONSTRAINT IF EXISTS staff_users_role_check;
+ALTER TABLE staff_users ADD CONSTRAINT staff_users_role_check CHECK (role IN ('staff', 'contractor', 'admin', 'manager'));
+INSERT INTO property_access (staff_id, property_id) SELECT id, 1 FROM staff_users WHERE role = 'admin'
+ON CONFLICT DO NOTHING;
+
+ALTER TABLE properties DROP CONSTRAINT IF EXISTS properties_kind_check;
+ALTER TABLE properties ADD CONSTRAINT properties_kind_check
+    CHECK (kind IN ('condominium', 'serviced_apartment', 'semi_d', 'terrace'));
+
+ALTER TABLE contractor_companies ADD COLUMN IF NOT EXISTS contract_start DATE;
+ALTER TABLE contractor_companies ADD COLUMN IF NOT EXISTS contract_end DATE;
+ALTER TABLE contractor_companies ADD COLUMN IF NOT EXISTS contract_note VARCHAR(200);
+CREATE TABLE IF NOT EXISTS company_properties (          -- which properties a panel company is contracted for
+    company_id   INT NOT NULL REFERENCES contractor_companies(id) ON DELETE CASCADE,
+    property_id  INT NOT NULL REFERENCES properties(id),
+    PRIMARY KEY (company_id, property_id)
+);
+INSERT INTO company_properties (company_id, property_id) SELECT id, 1 FROM contractor_companies ON CONFLICT DO NOTHING;
+
+-- Demo landed estates (mock data). Residents of landed houses pay the water company directly (no JMB water bills).
+INSERT INTO properties (code, name, kind, address) VALUES
+    ('SERI-MURNI', 'Taman Seri Murni', 'semi_d', 'Jalan Murni, Seremban (mock)'),
+    ('BUNGA-RAYA', 'Taman Bunga Raya', 'terrace', 'Jalan Bunga Raya, Kajang (mock)')
+ON CONFLICT (code) DO NOTHING;
+INSERT INTO units (property_id, unit_no, block)
+SELECT p.id, s.street || '-' || lpad(r::text, 2, '0') || '-' || lpad(h::text, 2, '0'), s.street
+FROM properties p
+JOIN (VALUES ('SERI-MURNI', 'A'), ('SERI-MURNI', 'B'), ('BUNGA-RAYA', 'A'), ('BUNGA-RAYA', 'B'), ('BUNGA-RAYA', 'C'))
+     AS s(code, street) ON s.code = p.code
+CROSS JOIN generate_series(1, 2) r
+CROSS JOIN LATERAL generate_series(1, CASE WHEN p.code = 'SERI-MURNI' THEN 10 ELSE 12 END) h
+ON CONFLICT (property_id, unit_no) DO NOTHING;
+INSERT INTO fee_settings (property_id, monthly_fee_rm, water_managed)
+SELECT id, CASE WHEN code = 'SERI-MURNI' THEN 120 ELSE 90 END, false FROM properties
+WHERE code IN ('SERI-MURNI', 'BUNGA-RAYA')
+ON CONFLICT (property_id) DO NOTHING;
+INSERT INTO facilities (property_id, code, name, opens_at, closes_at, slot_minutes, capacity, needs_approval)
+SELECT p.id, f.code, f.name, f.opens::time, f.closes::time, f.slot, f.cap, f.approval
+FROM properties p CROSS JOIN (VALUES
+    ('hall', 'Community hall', '09:00', '23:00', 180, 1, true),
+    ('court', 'Futsal court', '07:00', '22:00', 60, 1, false)) AS f(code, name, opens, closes, slot, cap, approval)
+WHERE p.code IN ('SERI-MURNI', 'BUNGA-RAYA')
+ON CONFLICT (property_id, code) DO NOTHING;
+-- Landed estates use the general, cleaning, security and electrical companies (no lifts).
+INSERT INTO company_properties (company_id, property_id)
+SELECT c.id, p.id FROM contractor_companies c CROSS JOIN properties p
+WHERE p.code IN ('SERI-MURNI', 'BUNGA-RAYA') AND c.trade <> 'lift'
+ON CONFLICT DO NOTHING;
+
+-- FR-46: property life cycle, account removal, services and booking settings (as migration 013)
+ALTER TABLE properties DROP CONSTRAINT IF EXISTS properties_kind_check;
+ALTER TABLE properties ADD CONSTRAINT properties_kind_check
+    CHECK (kind IN ('condominium', 'serviced_apartment', 'apartment', 'semi_d', 'terrace'));
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS exported_at TIMESTAMPTZ;   -- last full export (needed before a delete)
+
+ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS deactivated_at TIMESTAMPTZ;  -- set: cannot log in, hidden from lists
+
+CREATE TABLE IF NOT EXISTS property_services (
+    property_id   INT NOT NULL REFERENCES properties(id),
+    service_code  VARCHAR(30) NOT NULL,
+    enabled       BOOLEAN NOT NULL,
+    PRIMARY KEY (property_id, service_code)
+);
+
+ALTER TABLE facilities ADD COLUMN IF NOT EXISTS purpose VARCHAR(80);
+ALTER TABLE facilities ADD COLUMN IF NOT EXISTS fee_rm NUMERIC(8, 2) NOT NULL DEFAULT 0 CHECK (fee_rm >= 0);
+ALTER TABLE facilities ADD COLUMN IF NOT EXISTS deposit_rm NUMERIC(8, 2) NOT NULL DEFAULT 0 CHECK (deposit_rm >= 0);
+ALTER TABLE facilities ADD COLUMN IF NOT EXISTS max_guests INT CHECK (max_guests IS NULL OR max_guests > 0);
+ALTER TABLE facilities ADD COLUMN IF NOT EXISTS max_slots INT NOT NULL DEFAULT 1 CHECK (max_slots BETWEEN 1 AND 12);
+
+-- Two more panel companies for the landed estates' services (grass, trees, pests) – mock names.
+INSERT INTO contractor_companies (name, trade, active)
+SELECT v.name, v.trade, true FROM (VALUES ('Contoh Landskap Hijau Enterprise', 'landscaping'),
+                                          ('Contoh Kawalan Perosak Sdn Bhd', 'pest_control')) AS v(name, trade)
+WHERE NOT EXISTS (SELECT 1 FROM contractor_companies c WHERE c.name = v.name);
+INSERT INTO company_properties (company_id, property_id)
+SELECT c.id, p.id FROM contractor_companies c CROSS JOIN properties p
+WHERE c.name IN ('Contoh Landskap Hijau Enterprise', 'Contoh Kawalan Perosak Sdn Bhd') AND p.archived_at IS NULL
+ON CONFLICT DO NOTHING;
+
+-- FR-47: residents added by the office, confirmed by email, linked by phone in Telegram (as migration 014)
+CREATE TABLE IF NOT EXISTS resident_profiles (
+    id                SERIAL PRIMARY KEY,
+    unit_id           INT NOT NULL REFERENCES units(id),
+    full_name         VARCHAR(100) NOT NULL,
+    email             VARCHAR(255) NOT NULL,
+    phone             VARCHAR(16) NOT NULL CHECK (phone ~ '^[0-9]{9,15}$'),  -- digits with country code: 60123456789
+    occupant          VARCHAR(10) NOT NULL DEFAULT 'owner' CHECK (occupant IN ('owner', 'tenant')),
+    token_hash        CHAR(64) UNIQUE,                 -- SHA-256 of the email link token (never the token)
+    token_expires_at  TIMESTAMPTZ,
+    email_verified_at TIMESTAMPTZ,
+    resident_id       INT UNIQUE REFERENCES residents(id) ON DELETE SET NULL,  -- set when Telegram is linked
+    created_by        INT REFERENCES staff_users(id) ON DELETE SET NULL,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    moved_out_at      TIMESTAMPTZ
+);
+-- One person per phone number while they live here (the bot finds them by it).
+CREATE UNIQUE INDEX IF NOT EXISTS resident_profiles_phone_active ON resident_profiles (phone) WHERE moved_out_at IS NULL;
+CREATE INDEX IF NOT EXISTS resident_profiles_unit_idx ON resident_profiles (unit_id);
+-- Moved out: the Telegram link is removed (ids replaced by the negative row id), so the bot no longer knows them and
+-- the same Telegram account can register again elsewhere; their tickets stay with the unit.
+ALTER TABLE residents ADD COLUMN IF NOT EXISTS left_at TIMESTAMPTZ;
+
+-- FR-48: booking fees, deposits, receipts, reminders and the AI booking assistant (as migration 015)
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS guests INT CHECK (guests IS NULL OR guests > 0);
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS fee_rm NUMERIC(8, 2) NOT NULL DEFAULT 0;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS deposit_rm NUMERIC(8, 2) NOT NULL DEFAULT 0;
+-- free: nothing to pay; unpaid: waiting; receipt_sent: the resident sent a photo of the receipt; paid: staff checked it
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment VARCHAR(12) NOT NULL DEFAULT 'free'
+    CHECK (payment IN ('free', 'unpaid', 'receipt_sent', 'paid'));
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS receipt_path VARCHAR(100);
+-- none: no deposit; held: paid and kept until after use; refunded / kept (damage, not cleaned: with a note)
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS deposit_status VARCHAR(10) NOT NULL DEFAULT 'none'
+    CHECK (deposit_status IN ('none', 'held', 'refunded', 'kept'));
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS reminded_at TIMESTAMPTZ;   -- the day-before Telegram reminder (once)
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'command'
+    CHECK (source IN ('command', 'agent'));
+
+-- FR-49: property contacts and announcements (as migration 016)
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS guardhouse_phone VARCHAR(30);
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS office_phone VARCHAR(30);
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS office_email VARCHAR(255);
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS office_hours VARCHAR(120);
+-- Mock numbers for the demo properties (change them on the Properties page).
+UPDATE properties SET guardhouse_phone = COALESCE(guardhouse_phone, '03-0000 0000'),
+                      office_phone = COALESCE(office_phone, '03-0000 0001'),
+                      office_hours = COALESCE(office_hours, 'Mon-Fri 9 am - 5 pm, Sat 9 am - 1 pm');
+
+CREATE TABLE IF NOT EXISTS announcements (
+    id           SERIAL PRIMARY KEY,
+    property_id  INT NOT NULL REFERENCES properties(id),
+    title        VARCHAR(120) NOT NULL,
+    body         VARCHAR(2000) NOT NULL,
+    created_by   INT REFERENCES staff_users(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sent_count   INT NOT NULL DEFAULT 0,     -- residents who got it on Telegram
+    failed_count INT NOT NULL DEFAULT 0      -- blocked the bot, etc.
+);
+CREATE INDEX IF NOT EXISTS announcements_property_idx ON announcements (property_id, created_at DESC);
+
+-- FR-51/52: languages, voice and video, Google Calendar (as migration 017)
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS language VARCHAR(5);      -- zh or ta (NULL = Malay or English)
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS text_en TEXT;             -- English translation for staff
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS input_kind VARCHAR(10) NOT NULL DEFAULT 'text';  -- text, voice, video
+ALTER TABLE residents ADD COLUMN IF NOT EXISTS language VARCHAR(5);       -- the language of their last message
+
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS request_text TEXT;          -- the resident's own words (AI assistant)
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS request_text_en TEXT;       -- English translation for staff
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS request_language VARCHAR(5);
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS calendar_event_id VARCHAR(255);
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS calendar_status VARCHAR(10) NOT NULL DEFAULT 'none';
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;     -- confirmation email sent
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS sync_error VARCHAR(300);
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS sync_attempts INT NOT NULL DEFAULT 0;
+DO $$ BEGIN
+    ALTER TABLE bookings ADD CONSTRAINT bookings_calendar_status_check
+        CHECK (calendar_status IN ('none', 'added', 'failed', 'removed', 'off'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+-- Day 10 (FR-52): keep the resident's voice note or video with the ticket, so staff can play it.
+-- The file is in uploads/ (random name, like photos); only the file name is stored. Safe to run again.
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS media_path VARCHAR(100);
+
+-- Day 11 (FR-55): property map locations (db/migrations/019_day11_manager_map.sql)
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS latitude  NUMERIC(9, 6);
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS longitude NUMERIC(9, 6);
+UPDATE properties SET latitude = 3.134600, longitude = 101.686500 WHERE code = 'RESIDENSI'  AND latitude IS NULL;
+UPDATE properties SET latitude = 2.725800, longitude = 101.937800 WHERE code = 'SERI-MURNI' AND latitude IS NULL;
+UPDATE properties SET latitude = 2.992800, longitude = 101.787700 WHERE code = 'BUNGA-RAYA' AND latitude IS NULL;
+
+-- Day 11 (FR-56, FR-57): holidays, HQ notifications, announcement categories (db/migrations/020_day11_hq_notices.sql)
+
+-- FR-56: a JMB office closed for a holiday. Telegram complaints, emergencies and bookings keep working; the bot tells
+-- residents the office is closed and when it reopens. Cancelled holidays stay for the record.
+CREATE TABLE IF NOT EXISTS property_holidays (
+    id                 SERIAL PRIMARY KEY,
+    property_id        INTEGER NOT NULL REFERENCES properties(id),
+    title              TEXT NOT NULL,
+    starts_on          DATE NOT NULL,
+    ends_on            DATE NOT NULL,
+    reopens_on         DATE NOT NULL,
+    emergency_phone    TEXT,
+    notify_residents   BOOLEAN NOT NULL DEFAULT true,
+    created_by         INTEGER REFERENCES staff_users(id),
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    cancelled_at       TIMESTAMPTZ,
+    reopened_notice_at TIMESTAMPTZ,
+    CHECK (ends_on >= starts_on AND reopens_on > ends_on)
+);
+CREATE INDEX IF NOT EXISTS property_holidays_dates_idx ON property_holidays (property_id, starts_on, ends_on);
+
+-- FR-57: what happened in each branch, for HQ (and the branch's own office). Each login keeps its own "read".
+CREATE TABLE IF NOT EXISTS notifications (
+    id           BIGSERIAL PRIMARY KEY,
+    property_id  INTEGER REFERENCES properties(id),
+    category     TEXT NOT NULL CHECK (category IN ('emergency', 'escalated', 'holiday', 'reopened', 'announcement')),
+    urgent       BOOLEAN NOT NULL DEFAULT false,
+    title        TEXT NOT NULL,
+    body         TEXT NOT NULL DEFAULT '',
+    link         TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS notifications_property_idx ON notifications (property_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS notification_reads (
+    notification_id BIGINT NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+    staff_id        INTEGER NOT NULL REFERENCES staff_users(id) ON DELETE CASCADE,
+    read_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (notification_id, staff_id)
+);
+
+-- FR-49 extended: a category, and an optional later sending time. Sent ones have sent_at.
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'general';
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS send_at TIMESTAMPTZ;
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
+UPDATE announcements SET sent_at = created_at WHERE sent_at IS NULL AND send_at IS NULL;
+
+-- Day 11 (FR-58): the HQ map groups properties by state. Each property records its state or federal territory,
+-- city and postcode. New properties must give a state; older rows are filled in below (mock locations).
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS state TEXT;
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS city TEXT;
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS postcode TEXT;
+ALTER TABLE properties DROP CONSTRAINT IF EXISTS properties_state_check;
+ALTER TABLE properties ADD CONSTRAINT properties_state_check CHECK (state IS NULL OR state IN (
+    'Johor', 'Kedah', 'Kelantan', 'Melaka', 'Negeri Sembilan', 'Pahang', 'Perak', 'Perlis', 'Pulau Pinang', 'Sabah',
+    'Sarawak', 'Selangor', 'Terengganu', 'Kuala Lumpur', 'Labuan', 'Putrajaya'));
+ALTER TABLE properties DROP CONSTRAINT IF EXISTS properties_postcode_check;
+ALTER TABLE properties ADD CONSTRAINT properties_postcode_check CHECK (postcode IS NULL OR postcode ~ '^[0-9]{5}$');
+UPDATE properties SET state = 'Kuala Lumpur', city = 'Kuala Lumpur', postcode = '50470' WHERE code = 'RESIDENSI' AND state IS NULL;
+UPDATE properties SET state = 'Negeri Sembilan', city = 'Seremban', postcode = '70450' WHERE code = 'SERI-MURNI' AND state IS NULL;
+UPDATE properties SET state = 'Selangor', city = 'Kajang', postcode = '43000' WHERE code = 'BUNGA-RAYA' AND state IS NULL;
+UPDATE properties SET state = 'Selangor', city = 'Semenyih', postcode = '43500' WHERE code = 'ECO-MAJ' AND state IS NULL;

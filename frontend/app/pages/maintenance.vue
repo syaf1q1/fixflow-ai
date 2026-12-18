@@ -27,6 +27,7 @@ const EXAMPLES = [
   { name: 'Landscaping and tree care', category: 'landscaping', interval_days: 14, location: 'Garden and car park', checklist: 'Cut the grass\nTrim trees near walkways\nClear the drains' },
 ]
 
+const { areaLabel, areaCodes } = usePropertyAreas()
 const api = useApi()
 const assets = ref<Asset[]>([])
 const companies = ref<Company[]>([])
@@ -111,7 +112,7 @@ const day = (value: string) => new Date(`${value}T00:00:00+08:00`).toLocaleDateS
         <label>Category
           <select v-model="form.category"><option v-for="(label, key) in CATEGORIES" :key="key" :value="key">{{ label }}</option></select>
         </label>
-        <label>Block <select v-model="form.block"><option value="">Both / shared</option><option value="A">Block A</option><option value="B">Block B</option></select></label>
+        <label>{{ areaLabel }} <select v-model="form.block"><option value="">All / shared</option><option v-for="code in areaCodes" :key="code" :value="code">{{ areaLabel }} {{ code }}</option></select></label>
         <label>Contractor
           <select v-model="form.company_id" required><option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }} ({{ c.trade }})</option></select>
         </label>

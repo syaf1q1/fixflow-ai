@@ -3,7 +3,7 @@
 Telegram cannot reach a backend on localhost, so on the laptop we ask Telegram for new messages instead.
 Run in its own window (Anaconda Prompt, backend folder, fixflow environment):
     python -m app.bot.polling
-Stop with Ctrl+C. When FixFlow is deployed online, the webhook (app/routers/telegram.py) is used instead.
+Stop with Ctrl+C. When HuniOne is deployed online, the webhook (app/routers/telegram.py) is used instead.
 """
 
 import asyncio
@@ -16,7 +16,7 @@ from app.bot.telegram_api import delete_webhook, get_updates
 
 async def main() -> None:
     await delete_webhook()
-    print("FixFlow bot is polling Telegram. Send a message to the bot. Ctrl+C to stop.")
+    print("HuniOne bot is polling Telegram. Send a message to the bot. Ctrl+C to stop.")
     offset = 0
     while True:
         try:

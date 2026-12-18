@@ -125,7 +125,7 @@ def test_emails_go_out_as_text_plus_html(monkeypatch):
     job_emails.send_new_job_email("lift@x.test", ticket="FF-000001", job_type="lift", urgency="emergency",
                                   where="Common area", due="1 Jan 2027, 09:00 AM (Malaysia time)")
     message = messages[0]
-    assert message["Subject"] == "FixFlow AI: new job FF-000001 (emergency)"
+    assert message["Subject"] == "HuniOne: new job FF-000001 (emergency)"
     assert message.get_content_type() == "multipart/alternative"
     kinds = [part.get_content_type() for part in message.iter_parts()]
     assert kinds == ["text/plain", "text/html"]

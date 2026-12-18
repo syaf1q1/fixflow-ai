@@ -79,6 +79,24 @@ def _log(step: str, complaint_id: int | None, started: float, usage, ok: bool,  
         print(f"Warning: could not log the AI run ({type(error).__name__}).")
 
 
+# Short outages (server overloaded, rate limit, timeout, dropped connection): wait and try again.
+TRANSIENT = (openai.InternalServerError, openai.RateLimitError, openai.APITimeoutError, openai.APIConnectionError)
+RETRY_WAITS = (1, 2, 4)  # seconds; 4 tries in all
+
+
+def with_retry(call, *args, **kwargs):
+    """Runs one OpenAI call, retrying a short outage a few times. Other errors (bad key, bad request) are raised."""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            return call(*args, **kwargs)
+        except TRANSIENT as error:
+            if wait is None:
+                raise
+            print(f"AI busy ({type(error).__name__}); trying again in {wait}s.")
+            time.sleep(wait)
+    return None
+
+
 def call_structured(step: str, prompt: str, schema: type[Schema], complaint_id: int | None = None) -> Schema | None:
     """Sends the prompt and returns the answer as `schema`, or None if there is no valid answer."""
     model = load_settings().openai_model

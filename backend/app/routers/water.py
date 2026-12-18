@@ -24,17 +24,28 @@ from app.audit import audit
 from app.db import get_db
 from app.deps import CurrentUser, require_roles
 from app.fees import month
+from app.properties import access_by, current_property
 
 staff_only = require_roles("staff", "admin")
-router = APIRouter(prefix="/water", tags=["water"], dependencies=[Depends(staff_only)])
+router = APIRouter(prefix="/water", tags=["water"], dependencies=[Depends(staff_only), Depends(access_by(
+    "reading_id", "SELECT u.property_id FROM water_readings w JOIN units u ON u.id = w.unit_id WHERE w.id = :i"))])  # FR-44
 
 PERIOD = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 NO_HISTORY_LIMIT = Decimal("60")
 
 
-def water_rules(conn: Connection) -> Any:
+def water_rules(conn: Connection, property_id: int = 1) -> Any:
+    """One property's water rules (FR-44: each property has its own fee_settings row)."""
     return conn.execute(text("SELECT water_managed, water_tier1_m3, water_tier1_rate, water_tier2_rate, "
-                             "water_minimum_rm FROM fee_settings WHERE id = 1")).one()
+                             "water_minimum_rm FROM fee_settings WHERE property_id = :p"), {"p": property_id}).one()
+
+
+def _reading_property(conn: Connection, reading_id: int) -> int:
+    found = conn.execute(text("SELECT u.property_id FROM water_readings w JOIN units u ON u.id = w.unit_id "
+                              "WHERE w.id = :i"), {"i": reading_id}).scalar()
+    if found is None:
+        raise HTTPException(status_code=404, detail="Reading not found.")
+    return found
 
 
 def charge(consumption: Decimal, rules: Any) -> Decimal:
@@ -63,8 +74,8 @@ def _period(value: str) -> date:
     return month(value)
 
 
-def _managed(conn: Connection) -> Any:
-    rules = water_rules(conn)
+def _managed(conn: Connection, property_id: int = 1) -> Any:
+    rules = water_rules(conn, property_id)
     if not rules.water_managed:
         raise HTTPException(status_code=409, detail="Residents here pay the water company directly: "
                                                     "the JMB makes no water bills.")
@@ -83,8 +94,8 @@ _LIST = ("SELECT w.*, u.unit_no, (SELECT count(*) FROM water_reading_changes c W
 
 
 @router.get("/settings")
-def settings(conn: Connection = Depends(get_db)) -> dict[str, Any]:
-    r = water_rules(conn)
+def settings(conn: Connection = Depends(get_db), property_id: int = Depends(current_property)) -> dict[str, Any]:
+    r = water_rules(conn, property_id)
     return {"water_managed": r.water_managed, "tier1_m3": f"{r.water_tier1_m3}", "tier1_rate": f"{r.water_tier1_rate}",
             "tier2_rate": f"{r.water_tier2_rate}", "minimum_rm": f"{r.water_minimum_rm}"}
 
@@ -95,17 +106,21 @@ class ManagedIn(BaseModel):
 
 @router.post("/settings")
 def set_managed(body: ManagedIn, conn: Connection = Depends(get_db),
-                user: CurrentUser = Depends(require_roles("admin"))) -> dict[str, Any]:
+                user: CurrentUser = Depends(require_roles("admin")),
+                property_id: int = Depends(current_property)) -> dict[str, Any]:
     """Admin: does the JMB bill water here (sub-meters), or do residents pay the water company directly?"""
-    conn.execute(text("UPDATE fee_settings SET water_managed = :m WHERE id = 1"), {"m": body.water_managed})
-    audit(conn, user.role, user.id, "set_water_managed", str(body.water_managed))
-    return settings(conn)
+    conn.execute(text("UPDATE fee_settings SET water_managed = :m WHERE property_id = :p"),
+                 {"m": body.water_managed, "p": property_id})
+    audit(conn, user.role, user.id, "set_water_managed", f"property:{property_id}:{body.water_managed}")
+    return settings(conn, property_id)
 
 
 @router.get("/readings")
-def readings(period: str, conn: Connection = Depends(get_db)) -> list[dict[str, Any]]:
-    rows = conn.execute(text(_LIST + " WHERE w.period = :p ORDER BY (w.flag IS NULL), u.unit_no"),
-                        {"p": _period(period)}).mappings().all()
+def readings(period: str, conn: Connection = Depends(get_db),
+             property_id: int = Depends(current_property)) -> list[dict[str, Any]]:
+    rows = conn.execute(text(_LIST + " WHERE w.period = :p AND u.property_id = :prop "
+                             "ORDER BY (w.flag IS NULL), u.unit_no"),
+                        {"p": _period(period), "prop": property_id}).mappings().all()
     return [_row(r) for r in rows]
 
 
@@ -118,11 +133,12 @@ class ReadingIn(BaseModel):
 
 
 @router.post("/readings")
-def add_reading(body: ReadingIn, conn: Connection = Depends(get_db),
-                user: CurrentUser = Depends(staff_only)) -> dict[str, Any]:
-    rules = _managed(conn)
+def add_reading(body: ReadingIn, conn: Connection = Depends(get_db), user: CurrentUser = Depends(staff_only),
+                property_id: int = Depends(current_property)) -> dict[str, Any]:
+    rules = _managed(conn, property_id)
     period = _period(body.period)
-    unit = conn.execute(text("SELECT id, unit_no FROM units WHERE unit_no = :u"), {"u": body.unit.strip().upper()}).first()
+    unit = conn.execute(text("SELECT id, unit_no FROM units WHERE unit_no = :u AND property_id = :p"),
+                        {"u": body.unit.strip().upper(), "p": property_id}).first()
     if unit is None:
         raise HTTPException(status_code=404, detail="Unit not found.")
     earlier = conn.execute(text("SELECT current_m3, consumption_m3 FROM water_readings WHERE unit_id = :u "
@@ -159,7 +175,7 @@ class CorrectIn(BaseModel):
 def correct(reading_id: int, body: CorrectIn, conn: Connection = Depends(get_db),
             user: CurrentUser = Depends(staff_only)) -> dict[str, Any]:
     """A draft can be corrected (misread meter). The old and new reading and the reason are kept."""
-    rules = _managed(conn)
+    rules = _managed(conn, _reading_property(conn, reading_id))
     row = conn.execute(text("SELECT * FROM water_readings WHERE id = :i FOR UPDATE"), {"i": reading_id}).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Reading not found.")
@@ -190,7 +206,7 @@ class IssueIn(BaseModel):
 def issue(reading_id: int, body: IssueIn, conn: Connection = Depends(get_db),
           user: CurrentUser = Depends(staff_only)) -> dict[str, Any]:
     """Staff verify the draft and issue it. A flagged reading needs a note saying it was checked."""
-    _managed(conn)
+    _managed(conn, _reading_property(conn, reading_id))
     row = conn.execute(text("SELECT status, flag FROM water_readings WHERE id = :i FOR UPDATE"), {"i": reading_id}).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Reading not found.")

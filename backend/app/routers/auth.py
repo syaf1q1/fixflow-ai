@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
+from app.properties import clear_property_cookie
 from app.account_links import RESET_MINUTES, new_account_link
 from app.audit import audit
 from app.config import load_settings
@@ -29,7 +30,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 WRONG_LOGIN = "Wrong email or password."
 LOCKED = f"Too many wrong tries. This account is locked for {LOCK_MINUTES} minutes."
 # The same answer whether or not the email has an account, so the page cannot be used to find accounts.
-RESET_SENT = (f"If this email has a FixFlow account, a link to reset the password is on its way. "
+RESET_SENT = (f"If this email has a HuniOne account, a link to reset the password is on its way. "
               f"It works once, for {RESET_MINUTES} minutes. Check your spam folder too.")
 
 
@@ -68,7 +69,7 @@ def login(body: LoginIn, response: Response, conn: Connection = Depends(get_db))
     row = conn.execute(
         text(
             "SELECT id, email, password_hash, role, company_id, email_verified, failed_logins, locked_until "
-            "FROM staff_users WHERE email = :email FOR UPDATE"
+            "FROM staff_users WHERE email = :email AND deactivated_at IS NULL FOR UPDATE"
         ),
         {"email": body.email.strip().lower()},
     ).mappings().first()
@@ -111,12 +112,14 @@ def login(body: LoginIn, response: Response, conn: Connection = Depends(get_db))
         secure=settings.cookie_secure,
         path="/",
     )
+    clear_property_cookie(response)  # FR-55: a new login never inherits the property the last one had open
     return UserOut(id=row["id"], email=row["email"], role=row["role"], company_id=row["company_id"])
 
 
 @router.post("/logout", status_code=204)
 def logout(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/")
+    clear_property_cookie(response)  # FR-55: the next login starts on its own home (the manager: all properties)
 
 
 @router.get("/me", response_model=UserOut)
@@ -168,7 +171,7 @@ def forgot_password(body: ForgotIn, background: BackgroundTasks, conn: Connectio
     email = body.email.strip().lower()
     allowed = reset_request_allowed(email)  # counted for every address, known or not
     row = conn.execute(
-        text("SELECT id, role FROM staff_users WHERE email = :e"), {"e": email}
+        text("SELECT id, role FROM staff_users WHERE email = :e AND deactivated_at IS NULL"), {"e": email}
     ).mappings().first()
     if row is None:
         audit(conn, "system", None, "password_reset_unknown_email")

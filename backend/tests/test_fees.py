@@ -94,7 +94,7 @@ def test_guide_december_style_collection_example(world):
                           json={"amount_rm": "150.01", "paid_on": date.today().isoformat(), "method": "cash"})
     assert too_much.status_code == 422
     report = staff.get("/fees/export.csv", params={"period": "2030-01"}).text.lstrip("﻿").splitlines()
-    assert report[0].startswith("FixFlow AI") and any(line.startswith("All,200,50000.00,42600.00,7400.00") for line in report)
+    assert report[0].startswith("HuniOne") and any(line.startswith("All,200,50000.00,42600.00,7400.00") for line in report)
     assert len([line for line in report if line[:2] in ("A-", "B-")]) == 200
 
 

@@ -19,6 +19,7 @@ interface Invoice {
 }
 const STATUS: Record<string, string> = { paid: 'Paid', partial: 'Partly paid', unpaid: 'Unpaid' }
 
+const { areaLabel, areaCodes } = usePropertyAreas()
 const api = useApi()
 const { user } = useAuth()
 const now = new Date(Date.now() + 8 * 3600_000)
@@ -95,7 +96,7 @@ async function downloadCsv() {
     const file = await api<Blob>('/fees/export.csv', { query: { period: period.value }, responseType: 'blob' })
     const link = document.createElement('a')
     link.href = URL.createObjectURL(file)
-    link.download = `fixflow-fees-${period.value}.csv`
+    link.download = `hunione-fees-${period.value}.csv`
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   } catch (e) {
@@ -119,7 +120,7 @@ const rm = (value: string) => `RM ${Number(value).toLocaleString('en-MY', { mini
     <div class="page-head">
       <div>
         <h1>Maintenance fees</h1>
-        <p class="hint">Monthly invoices per unit and the payments the office receives. Online payment is not part of FixFlow.</p>
+        <p class="hint">Monthly invoices per unit and the payments the office receives. Online payment is not part of HuniOne.</p>
       </div>
       <div class="buttons">
         <label class="field">Month <input v-model="period" type="month" aria-label="Month"></label>
@@ -149,7 +150,7 @@ const rm = (value: string) => `RM ${Number(value).toLocaleString('en-MY', { mini
           <span><i class="paid" />Paid {{ summary.paid }}</span>
           <span><i class="partial" />Partly paid {{ summary.partial }}</span>
           <span><i class="unpaid" />Unpaid {{ summary.unpaid }}</span>
-          <span v-for="b in summary.by_block" :key="b.block" class="hint">Block {{ b.block }}: {{ rm(b.collected_rm) }} of {{ rm(b.billed_rm) }}</span>
+          <span v-for="b in summary.by_block" :key="b.block" class="hint">{{ areaLabel }} {{ b.block }}: {{ rm(b.collected_rm) }} of {{ rm(b.billed_rm) }}</span>
         </p>
       </div>
       <p v-else class="card hint">No invoices for {{ period }} yet. Press "Issue invoices" (RM {{ summary.settings.monthly_fee_rm }} per unit).</p>
@@ -158,7 +159,7 @@ const rm = (value: string) => `RM ${Number(value).toLocaleString('en-MY', { mini
     <div class="paper">
       <form class="filters" @submit.prevent="load">
         <select v-model="filters.status" aria-label="Status"><option value="">All invoices</option><option v-for="(label, key) in STATUS" :key="key" :value="key">{{ label }}</option></select>
-        <select v-model="filters.block" aria-label="Block"><option value="">Both blocks</option><option value="A">Block A</option><option value="B">Block B</option></select>
+        <select v-model="filters.block" :aria-label="areaLabel"><option value="">All {{ areaLabel.toLowerCase() }}s</option><option v-for="code in areaCodes" :key="code" :value="code">{{ areaLabel }} {{ code }}</option></select>
         <input v-model="filters.q" maxlength="10" placeholder="Unit, e.g. A-12" aria-label="Unit">
         <button type="submit" class="secondary"><FlowIcon name="search" />Find</button>
       </form>
@@ -240,6 +241,6 @@ const rm = (value: string) => `RM ${Number(value).toLocaleString('en-MY', { mini
 .actions { display: flex; gap: 6px; justify-content: end; flex-wrap: wrap; }
 .inline-form td { background: var(--soft); }
 .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
-.field { display: grid; gap: 4px; font-size: 13px; }
-@media (max-width: 860px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.field { display: grid; gap: 4px; font-size: 14px; }
+@container workspace (max-width: 860px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

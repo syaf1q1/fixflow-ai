@@ -6,7 +6,6 @@ to the main building ticket, and "paip pecah" from inside a unit still triggers 
 Uses the Docker database (skipped if down). Emails are captured, never sent. Test data is removed afterwards.
 """
 
-from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -48,7 +47,7 @@ def office(monkeypatch):
         with get_engine().begin() as conn:
             clean(conn)
             conn.execute(text("INSERT INTO residents (unit_id, telegram_user_id, telegram_chat_id) "
-                              "SELECT id, :t, :t FROM units WHERE unit_no = :u"), {"t": RESIDENT, "u": UNIT})
+                              "SELECT id, :t, :t FROM units WHERE unit_no = :u AND property_id = 1"), {"t": RESIDENT, "u": UNIT})
             ids = {}
             company = conn.execute(text("SELECT min(id) FROM contractor_companies")).scalar_one()
             for role in ("staff", "admin", "contractor"):
@@ -57,6 +56,10 @@ def office(monkeypatch):
                     "VALUES (:e, :p, :r, true, :c) RETURNING id"),
                     {"e": role + DOMAIN, "p": hash_password(PASSWORD), "r": role,
                      "c": company if role == "contractor" else None}).scalar_one()
+            # FR-44: staff may only be made responsible in properties they may open
+            # FR-45: JMB admins are per property too; the escalation goes to this property's JMB admins
+            conn.execute(text("INSERT INTO property_access (staff_id, property_id) VALUES (:s, 1), (:a, 1)"),
+                         {"s": ids["staff"], "a": ids["admin"]})
     except OperationalError:
         pytest.skip("Database not running")
     clients = {}
@@ -93,7 +96,7 @@ def test_unassigned_overdue_ticket_is_escalated_once_then_assigned(office):
     on_time = ticket(urgency="high", hours_ago=2)
     assert escalation.escalate_overdue(only=[late, on_time]) == 1
     assert escalation.escalate_overdue(only=[late, on_time]) == 0  # never twice
-    assert office["sent"] == [("admin" + DOMAIN, f"FixFlow AI: FF-{late:06d} escalated")]
+    assert office["sent"] == [("admin" + DOMAIN, f"HuniOne: FF-{late:06d} escalated")]
     (event,) = [e for e in events(late) if e.event == "escalated"]
     assert event.actor_type == "system" and "nobody is responsible" in event.detail and "admin" + DOMAIN in event.detail
     board = office["staff"].get("/complaints", params={"q": f"FF-{late:06d}"}).json()
@@ -101,7 +104,7 @@ def test_unassigned_overdue_ticket_is_escalated_once_then_assigned(office):
     # The manager makes a staff member responsible; that person is emailed and sees it under "Only my tickets".
     answer = office["admin"].post(f"/complaints/{late}/owner", json={"staff_id": office["ids"]["staff"]})
     assert answer.status_code == 200 and answer.json()["owner"] == "staff" + DOMAIN
-    assert ("staff" + DOMAIN, f"FixFlow AI: you are responsible for FF-{late:06d}") in office["sent"]
+    assert ("staff" + DOMAIN, f"HuniOne: you are responsible for FF-{late:06d}") in office["sent"]
     assert ("responsible", "staff", "staff" + DOMAIN) in [tuple(e) for e in events(late)]
     mine = office["staff"].get("/complaints", params={"mine": True, "page": 1}).json()
     assert [r["id"] for r in mine["items"]] == [late]
@@ -160,7 +163,7 @@ def test_repeated_problems_are_flagged_and_bad_units_refused(office):
     rows = {r["id"]: r for r in office["staff"].get(f"/units/{UNIT}/history").json()["tickets"]}
     assert rows[first]["repeated"] and rows[second]["repeated"] and not rows[other]["repeated"]
     assert not rows[corridor]["repeated"]
-    assert office["staff"].get("/units/C-99-99/history").status_code == 422
+    assert office["staff"].get("/units/1-99-99/history").status_code == 422  # letter-floor-unit (any letter)
     assert office["staff"].get("/units/B-99-99/history").status_code == 404
     assert office["contractor"].get(f"/units/{UNIT}/history").status_code == 403
 

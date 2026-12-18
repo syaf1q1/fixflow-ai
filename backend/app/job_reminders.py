@@ -12,10 +12,17 @@ import logging
 import os
 from datetime import UTC, datetime
 
+import httpx
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import text
 
+from app import holidays
+from app.routers import announcements
+from app import booking_sync
 from app.audit import audit
+from app.bookings import due_reminders
+from app.bot.resident_language import for_resident
+from app.bot.telegram_api import send_message
 from app.bot.handlers import MALAYSIA_TIME, ticket_no
 from app.db import get_engine
 from app.escalation import escalate_overdue
@@ -87,6 +94,14 @@ async def reminder_loop(minutes: int) -> None:
             await run_in_threadpool(escalate_overdue)  # FR-37: overdue tickets go to the managers, once
             await run_in_threadpool(run_schedule)  # FR-39: preventive maintenance visits that are due today
             await run_in_threadpool(run_reminders)  # FR-41: maintenance-fee reminders that are due now
+            await run_in_threadpool(booking_sync.retry_failed)  # FR-52: calendar/email that failed before
+            await run_in_threadpool(holidays.run_reopenings)  # FR-56: tell HQ a branch office has reopened
+            await announcements.send_due()  # FR-49: announcements scheduled for now
+            for chat_id, message in await run_in_threadpool(due_reminders):  # FR-48: bookings tomorrow
+                try:
+                    await send_message(chat_id, await for_resident(chat_id, message))  # FR-51
+                except httpx.HTTPError as error:
+                    logger.warning("Booking reminder not sent: %s", type(error).__name__)
         except Exception as error:  # noqa: BLE001
             logger.warning("Overdue job check failed: %s", type(error).__name__)
         await asyncio.sleep(minutes * 60)

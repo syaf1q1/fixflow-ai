@@ -57,7 +57,7 @@ function setSize(event: Event) {
 
 <style scoped>
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
-.pager.compact { justify-content: center; font-size: 13px; }
+.pager.compact { justify-content: center; font-size: 14px; }
 .shown { color: var(--muted); }
 .pages { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .pages button { min-height: 34px; min-width: 34px; padding: 4px 10px; }

@@ -2,6 +2,18 @@
 defineProps<{ name: string }>()
 
 const paths: Record<string, string> = {
+  expand: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+  shrink: 'M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6',
+  minus: 'M5 12h14',
+  map: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16',
+  menu: 'M3 5h18M3 12h18M3 19h18',
+  overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  charts: 'M3 3v18h18M7 16V9m6 7V4m6 12v-5',
+  wallet: 'M20 9V6H5a2 2 0 0 1 0-4h13v4M3 4v14a2 2 0 0 0 2 2h15v-5M22 10h-6a2.5 2.5 0 0 0 0 5h6zM17 12.5h.1',
+  announce: 'M3 9h5l12-5v15L8 14H3zM8 9v5m-3 0 2 6h4l-2-5',
+  wrench: 'M21 5.5l-4 4-3-3 4-4A6 6 0 0 0 10.5 10l-7.4 7.4a2.5 2.5 0 0 0 3.5 3.5l7.4-7.4A6 6 0 0 0 21 5.5Z',
+  upRight: 'M5 19 19 5M6 5h13v13',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
   tag: 'M12 3h9v9L12 21a2 2 0 0 1-3 0L3 15a2 2 0 0 1 0-3zM16 8h.1',
   account: 'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2M2 10h20M6 15h4',
   helmet: 'M3 16v-2q0-6 6-8M15 6q6 2 6 8v2M9 12V5q0-1 1-1h4q1 0 1 1v7M2 16h20v4H2z',
@@ -43,6 +55,10 @@ const paths: Record<string, string> = {
   logout: 'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
   briefcase: 'M3 7h18v14H3zM8 7V3h8v4M3 12h18M10 12v2h4v-2',
   lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  login: 'M10 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-8m-6-8h11m-5-5 5 5-5 5',
+  forward: 'M4 12h16m-6-6 6 6-6 6',
+  eye: 'M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  eyeOff: 'M3 3l18 18M9 5.5Q10.4 5 12 5q6 0 10 7-1.1 2-3 3.7M6 7Q3.6 9 2 12q4 7 10 7 2.5 0 4.5-1.2M10 10a3 3 0 0 0 4 4',
 }
 </script>
 

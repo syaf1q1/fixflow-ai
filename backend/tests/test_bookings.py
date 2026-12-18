@@ -53,9 +53,9 @@ def world(monkeypatch):
             conn.execute(text("INSERT INTO staff_users (email, password_hash, role, email_verified) "
                               "VALUES (:e, :p, 'staff', true)"), {"e": "staff" + DOMAIN, "p": hash_password(PASSWORD)})
             conn.execute(text("UPDATE facilities SET active = true, needs_approval = true, capacity = 1, "
-                              "opens_at = '09:00', closes_at = '23:00', slot_minutes = 180 WHERE code = 'hall'"))
+                              "opens_at = '09:00', closes_at = '23:00', slot_minutes = 180 WHERE code = 'hall' AND property_id = 1"))
             conn.execute(text("UPDATE facilities SET active = true, needs_approval = false, capacity = 1, "
-                              "opens_at = '07:00', closes_at = '22:00', slot_minutes = 60 WHERE code = 'badminton'"))
+                              "opens_at = '07:00', closes_at = '22:00', slot_minutes = 60 WHERE code = 'badminton' AND property_id = 1"))
     except OperationalError:
         pytest.skip("Database not running")
     staff = TestClient(app)
@@ -95,7 +95,7 @@ def test_guide_one_exclusive_hall_slot(world):
     say(BALA, f"/cancel BK-{second:06d}")
     start = datetime.combine(DAY, datetime.min.time(), MALAYSIA_TIME) + timedelta(hours=17)
     with get_engine().begin() as conn:
-        hall = conn.execute(text("SELECT id FROM facilities WHERE code = 'hall'")).scalar_one()
+        hall = conn.execute(text("SELECT id FROM facilities WHERE code = 'hall' AND property_id = 1")).scalar_one()
     closure = world["staff"].post("/bookings/closures", json={
         "facility_id": hall, "starts_at": start.isoformat(), "ends_at": (start + timedelta(hours=6)).isoformat(),
         "reason": "Booking test: floor polishing"})

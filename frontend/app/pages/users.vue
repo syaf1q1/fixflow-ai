@@ -11,9 +11,12 @@ interface UserRow {
   email: string
   role: Role
   company: string | null
+  properties: string | null
+  can_change: boolean
   email_verified: boolean
   locked: boolean
   created_at: string
+  active: boolean
 }
 interface Company { id: number, name: string, trade: string }
 
@@ -24,7 +27,14 @@ const users = ref<UserRow[]>([])
 const pager = reactive({ page: 1, size: 25, total: 0 })
 watch(() => [pager.page, pager.size].join(), () => load())
 const companies = ref<Company[]>([])
-const form = reactive({ email: '', role: 'staff' as Role, company_id: null as number | null })
+const form = reactive({ email: '', role: 'staff' as Role, company_id: null as number | null, property_id: null as number | null })
+const { state: propertyState, load: loadProperties } = useProperty()
+const properties = computed(() => propertyState.value.properties.filter(p => p.active && !p.archived_at))
+const needsProperty = computed(() => form.role === 'staff' || form.role === 'admin')
+onMounted(async () => {
+  if (!propertyState.value.properties.length) await loadProperties()
+  form.property_id = propertyState.value.current?.id ?? null
+})
 const message = ref('')
 const error = ref('')
 const busy = ref(false)
@@ -52,7 +62,8 @@ async function invite() {
   error.value = ''
   busy.value = true
   try {
-    const body = { email: form.email, role: form.role, company_id: form.role === 'contractor' ? form.company_id : null }
+    const body = { email: form.email, role: form.role, company_id: form.role === 'contractor' ? form.company_id : null,
+      property_id: needsProperty.value ? form.property_id : null }
     const created = await api<UserRow>('/users', { method: 'POST', body })
     message.value = `Account created. A verification email was sent to ${created.email}.`
     form.email = ''
@@ -66,12 +77,24 @@ async function invite() {
   }
 }
 
-async function act(row: UserRow, action: 'resend' | 'unlock') {
+const DONE = {
+  resend: (e: string) => `New link sent to ${e}.`,
+  unlock: (e: string) => `${e} is unlocked.`,
+  deactivate: (e: string) => `${e} is deactivated: logged out now and cannot log in. Their history is kept.`,
+  reactivate: (e: string) => `${e} is back on – a link to choose a new password was sent.`,
+  remove: (e: string) => `${e} removed.`,
+}
+// FR-46: JMB admins handle staff and contractor logins; JMB admin and manager accounts only the management company.
+const canChange = (u: UserRow) => u.can_change // decided by the server (its own property only, never yourself)
+async function act(row: UserRow, action: keyof typeof DONE) {
+  if (action === 'deactivate' && !window.confirm(`Deactivate ${row.email}? They are logged out at once and cannot log in. Their history is kept.`)) return
+  if (action === 'remove' && !window.confirm(`Remove ${row.email}? The account is deleted. If tickets or payments name it, `
+    + 'only its email is wiped so the history stays. This cannot be undone.')) return
   message.value = ''
   error.value = ''
   try {
     await api(`/users/${row.id}/${action}`, { method: 'POST' })
-    message.value = action === 'resend' ? `New link sent to ${row.email}.` : `${row.email} is unlocked.`
+    message.value = DONE[action](row.email)
     await load()
   } catch (e) {
     error.value = errorMessage(e, 'That did not work.')
@@ -120,7 +143,16 @@ onMounted(load)
         <select v-model="form.role">
           <option value="staff">Staff (management office)</option>
           <option value="contractor">Contractor (JMB panel company)</option>
-          <option value="admin">Admin</option>
+          <template v-if="me?.role === 'manager'">
+            <option value="admin">JMB admin (one property)</option>
+            <option value="manager">HQ Management (every property)</option>
+          </template>
+        </select>
+      </label>
+      <label v-if="needsProperty">Property
+        <select v-model="form.property_id" required>
+          <option :value="null" disabled>Choose a property</option>
+          <option v-for="p in properties" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
       </label>
       <label v-if="form.role === 'contractor'">Company
@@ -141,7 +173,7 @@ onMounted(load)
     <div class="paper records">
       <table aria-label="Team accounts">
         <thead>
-          <tr><th>Email</th><th>Role</th><th>Company</th><th>Email verified</th><th>Status</th><th /></tr>
+          <tr><th>Email</th><th>Role</th><th>Property</th><th>Company</th><th>Email verified</th><th>Status</th><th /></tr>
         </thead>
         <tbody>
           <tr v-for="u in users" :key="u.id">
@@ -154,13 +186,19 @@ onMounted(load)
               <template v-else>{{ u.email }}</template>
             </td>
             <td data-label="Role"><span class="capitalize">{{ u.role }}</span></td>
+            <td data-label="Property">{{ u.role === 'manager' ? 'Every property' : u.properties ?? '–' }}</td>
             <td data-label="Company">{{ u.company ?? '–' }}</td>
             <td data-label="Verified">{{ u.email_verified ? 'Yes' : 'Not yet' }}</td>
-            <td data-label="Status"><span class="chip" :class="{ 'u-emergency': u.locked }">{{ u.locked ? 'Locked' : 'Active' }}</span></td>
+            <td data-label="Status"><span class="chip" :class="{ 'u-emergency': u.locked || !u.active }">{{ !u.active ? 'Inactive' : u.locked ? 'Locked' : 'Active' }}</span></td>
             <td class="account-actions">
-              <button v-if="!u.email_verified" class="secondary" type="button" @click="act(u, 'resend')">Resend link</button>
-              <button v-if="u.locked" class="secondary" type="button" @click="act(u, 'unlock')">Unlock</button>
-              <button v-if="u.id !== me?.id && editing !== u.id" class="secondary" type="button" @click="startEdit(u)">Edit email</button>
+              <button v-if="!u.email_verified && u.active && canChange(u)" class="secondary" type="button" @click="act(u, 'resend')">Resend link</button>
+              <button v-if="u.locked && canChange(u)" class="secondary" type="button" @click="act(u, 'unlock')">Unlock</button>
+              <button v-if="canChange(u) && editing !== u.id && u.active" class="secondary" type="button" @click="startEdit(u)">Edit email</button>
+              <template v-if="canChange(u) && !u.email.endsWith('@removed.invalid')">
+                <button v-if="u.active" class="secondary" type="button" @click="act(u, 'deactivate')">Deactivate account</button>
+                <button v-else class="secondary" type="button" @click="act(u, 'reactivate')">Reactivate account</button>
+                <button class="secondary danger-text" type="button" @click="act(u, 'remove')">Remove</button>
+              </template>
             </td>
           </tr>
         </tbody>
@@ -177,4 +215,5 @@ onMounted(load)
 .account-actions button { margin: 3px; }
 .edit-email { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .edit-email input { flex: 1 1 220px; min-width: 0; }
+.danger-text { color: var(--red); }
 </style>

@@ -4,6 +4,8 @@ export type Urgency = 'low' | 'normal' | 'high' | 'emergency'
 
 export interface TicketRow {
   id: number
+  language?: 'zh' | 'ta' | null // FR-51: written in Mandarin or Tamil (preview is the English)
+  input_kind?: 'text' | 'voice' | 'video' // FR-50/52
   ticket: string
   created_at: string
   closed_at: string | null // set once staff close it (or the approval is rejected)
@@ -150,3 +152,7 @@ export function malaysiaTime(value: string | null): string {
     timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
   })
 }
+
+// FR-51: languages staff do not read are shown in English; the chip says what the resident wrote in.
+export const LANGUAGE_LABELS: Record<string, string> = { zh: '中文 Mandarin', ta: 'தமிழ் Tamil' }
+export const INPUT_LABELS: Record<string, string> = { voice: '🎤 Voice note', video: '🎥 Video' }

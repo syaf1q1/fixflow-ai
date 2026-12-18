@@ -21,15 +21,17 @@ import io
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from statistics import median
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
+from pydantic import StringConstraints
 from sqlalchemy import Connection, text
 
 from app.audit import audit
 from app.db import get_db
 from app.deps import CurrentUser, require_roles
+from app.properties import current_property
 from app.sla import DEFAULT_URGENCY, SLA_HOURS
 
 staff_only = require_roles("staff", "admin")
@@ -40,7 +42,7 @@ URGENCY_ORDER = ("emergency", "high", "normal", "low")
 ROUTE_ORDER = ("auto_reply", "staff", "approval")
 MAX_DAYS = 366
 
-Block = Literal["A", "B"]
+Block = Annotated[str, StringConstraints(pattern=r"^[A-Z]$")]  # a block or, in landed estates, a street
 ComplaintType = Literal["plumbing", "electrical", "lift", "security", "cleanliness", "facilities", "noise",
                         "renovation", "other"]
 Urgency = Literal["low", "normal", "high", "emergency"]
@@ -91,18 +93,20 @@ class Scope:
     urgency: str | None
     status: str | None
     company: int | None
+    property_id: int = 1  # FR-44: the selected property
 
     @property
     def params(self) -> dict[str, Any]:
         return {"start": datetime.combine(self.first, datetime.min.time(), MALAYSIA_TIME),
                 "end": datetime.combine(self.last + timedelta(days=1), datetime.min.time(), MALAYSIA_TIME),
                 "block": self.block, "type": self.type, "urgency": self.urgency, "status": self.status,
-                "company": self.company}
+                "company": self.company, "property": self.property_id}
 
     @property
     def ticket_filters(self) -> str:
         """Block, type, urgency, status and contractor. Empty filters match everything."""
-        return ("(CAST(:block AS text) IS NULL OR u.block = :block) "
+        return ("c.property_id = :property "  # FR-44: only the selected property
+                "AND (CAST(:block AS text) IS NULL OR u.block = :block) "
                 "AND (CAST(:type AS text) IS NULL OR c.complaint_type = :type) "
                 "AND (CAST(:urgency AS text) IS NULL OR c.urgency = :urgency) "
                 "AND (CAST(:status AS text) IS NULL OR c.status = :status) "
@@ -142,6 +146,7 @@ def scope(
     urgency: Urgency | None = None,
     status: Status | None = None,
     company: int | None = Query(default=None, ge=1, description="A JMB panel contractor company id"),
+    property_id: int = Depends(current_property),
 ) -> Scope:
     today = datetime.now(MALAYSIA_TIME).date()
     if date_from or date_to:
@@ -152,7 +157,7 @@ def scope(
         raise HTTPException(status_code=422, detail="The first date must be on or before the last date.")
     if (last - first).days + 1 > MAX_DAYS:
         raise HTTPException(status_code=422, detail=f"Choose at most {MAX_DAYS} days.")
-    return Scope(first, last, block, type, urgency, status, company)
+    return Scope(first, last, block, type, urgency, status, company, property_id)
 
 
 def _counts(conn: Connection, column: str, where: Scope) -> dict[str, int]:
@@ -217,6 +222,7 @@ def stats(where: Scope = Depends(scope), conn: Connection = Depends(get_db),
              "WHERE " + where.reported),
         params,
     ).one()
+    # "Other" AI use belongs to no ticket and no property: shown only without filters.
     other_cost = None if where.any_ticket_filter else conn.execute(
         text("SELECT COALESCE(sum(cost_usd), 0) FROM ai_runs WHERE complaint_id IS NULL "
              "AND created_at >= :start AND created_at < :end"),
@@ -306,7 +312,7 @@ def export_csv(where: Scope = Depends(scope), conn: Connection = Depends(get_db)
     labels = where.labels({c["id"]: c["name"] for c in _companies(conn)})
     buffer = io.StringIO()
     out = csv.writer(buffer)
-    out.writerow(["FixFlow AI – tickets by report date"])
+    out.writerow(["HuniOne – tickets by report date"])
     out.writerow(["From", where.first.isoformat(), "To", where.last.isoformat()])
     out.writerow(["Filters", _cell("; ".join(labels) or "none")])
     out.writerow(["Tickets", len(rows)])
@@ -314,6 +320,6 @@ def export_csv(where: Scope = Depends(scope), conn: Connection = Depends(get_db)
     out.writerow(EXPORT_COLUMNS)
     out.writerows(rows)
     audit(conn, user.role, user.id, "export_stats", f"stats:{where.first}..{where.last}")
-    name = f"fixflow-tickets-{where.first}-to-{where.last}.csv"
+    name = f"hunione-tickets-{where.first}-to-{where.last}.csv"
     return Response("﻿" + buffer.getvalue(), media_type="text/csv; charset=utf-8",  # BOM: Excel reads UTF-8
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})

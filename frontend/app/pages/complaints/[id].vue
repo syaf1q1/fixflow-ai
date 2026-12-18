@@ -8,6 +8,10 @@ interface Ticket {
   id: number
   ticket: string
   text: string
+  text_en: string | null // FR-51: English for staff when the resident wrote Mandarin or Tamil
+  language: 'zh' | 'ta' | null
+  input_kind: 'text' | 'voice' | 'video'
+  has_media: boolean
   unit: string | null
   block: string | null
   has_photo: boolean
@@ -25,7 +29,7 @@ interface Ticket {
   owner_id: number | null // FR-37: the responsible staff member
   escalated_at: string | null
   same_as: { id: number, ticket: string } | null // FR-30: this report was joined to that ticket
-  also_reported: { id: number, ticket: string, unit: string | null, source: string, created_at: string, text: string }[]
+  also_reported: { id: number, ticket: string, unit: string | null, source: string, created_at: string, text: string, text_en: string | null }[]
   ai: {
     type: string | null
     urgency: Urgency | null
@@ -47,10 +51,12 @@ interface Sent { ticket: string, status: string, sent_to_resident: boolean, othe
 interface Company { id: number, name: string, trade: string, suggested: boolean }
 
 const route = useRoute()
+const { areaLabel } = usePropertyAreas()
 const api = useApi()
 const id = Number(route.params.id)
 const ticket = ref<Ticket | null>(null)
 const photoUrl = ref('')
+const mediaUrl = ref('') // FR-52: the resident's voice note or video, played from memory
 const error = ref('')
 const message = ref('')
 const busy = ref(false)
@@ -110,6 +116,10 @@ async function load() {
       // The photo is behind the staff login, so it is fetched with the cookie and shown from memory.
       const blob = await api<Blob>(`/complaints/${id}/photo`, { responseType: 'blob' })
       photoUrl.value = URL.createObjectURL(blob)
+    }
+    if (ticket.value.has_media && !mediaUrl.value) {
+      const blob = await api<Blob>(`/complaints/${id}/media`, { responseType: 'blob' })
+      mediaUrl.value = URL.createObjectURL(blob)
     }
     for (const job of ticket.value.jobs) {
       if (job.has_photo) {
@@ -183,6 +193,7 @@ async function unlink(reportId: number, reportTicket: string) {
 onMounted(load)
 onBeforeUnmount(() => {
   if (photoUrl.value) URL.revokeObjectURL(photoUrl.value)
+  if (mediaUrl.value) URL.revokeObjectURL(mediaUrl.value)
   Object.values(jobPhotos.value).forEach(url => URL.revokeObjectURL(url))
 })
 </script>
@@ -206,7 +217,7 @@ onBeforeUnmount(() => {
       </header>
 
       <p v-if="ticket.ai.urgency === 'emergency' && !finished && !linked" class="error" role="alert">
-        <strong>Emergency.</strong> Call the guardhouse and {{ ticket.ai.type === 'lift' ? 'lift rescue' : 'emergency services' }} first. FixFlow only records the report.
+        <strong>Emergency.</strong> Call the guardhouse and {{ ticket.ai.type === 'lift' ? 'lift rescue' : 'emergency services' }} first. HuniOne only records the report.
       </p>
 
       <div v-if="linked && ticket.same_as" class="card linked-note">
@@ -224,11 +235,21 @@ onBeforeUnmount(() => {
       <div class="grid">
         <div class="card">
           <h2><FlowIcon name="ticket" />Complaint</h2>
-          <p class="complaint-text">{{ ticket.text }}</p>
+          <p v-if="ticket.input_kind !== 'text' || ticket.language" class="kind">
+            <span v-if="ticket.input_kind !== 'text'" class="chip">{{ INPUT_LABELS[ticket.input_kind] }} – written down by AI</span>
+            <span v-if="ticket.language" class="chip">{{ LANGUAGE_LABELS[ticket.language] }}</span>
+          </p>
+          <template v-if="ticket.language">
+            <p class="complaint-text">{{ ticket.text_en ?? 'Not translated yet – the translation failed. Ask a colleague who reads it.' }}</p>
+            <details class="original"><summary>Original ({{ LANGUAGE_LABELS[ticket.language] }})</summary><p class="complaint-text">{{ ticket.text }}</p></details>
+          </template>
+          <p v-else class="complaint-text">{{ ticket.text }}</p>
           <img v-if="photoUrl" :src="photoUrl" alt="Photo sent by the resident" class="photo">
+          <video v-if="mediaUrl && ticket.input_kind === 'video'" :src="mediaUrl" controls playsinline preload="metadata" class="photo" />
+          <audio v-else-if="mediaUrl" :src="mediaUrl" controls preload="metadata" class="voice" />
           <dl class="facts">
             <dt>Unit</dt><dd>
-              <template v-if="ticket.unit">{{ ticket.unit }} (Block {{ ticket.block }}) ·
+              <template v-if="ticket.unit">{{ ticket.unit }} ({{ areaLabel }} {{ ticket.block }}) ·
                 <NuxtLink :to="`/units?unit=${ticket.unit}`">unit history</NuxtLink></template>
               <template v-else>Common area / not given</template>
             </dd>
@@ -279,7 +300,7 @@ onBeforeUnmount(() => {
             <NuxtLink :to="`/complaints/${a.id}`">{{ a.ticket }}</NuxtLink>
             · {{ a.unit ?? 'No unit' }} · {{ malaysiaTime(a.created_at) }}
             <span v-if="a.source !== 'telegram'" class="chip">logged by staff</span>
-            <p class="complaint-text">{{ a.text }}</p>
+            <p class="complaint-text">{{ a.text_en ?? a.text }}</p>
             <button type="button" class="secondary" :disabled="busy || finished" @click="unlink(a.id, a.ticket)">Unlink</button>
           </li>
         </ul>
@@ -356,7 +377,7 @@ onBeforeUnmount(() => {
           <h2>No Telegram chat</h2>
           <p class="hint">
             {{ SOURCE_LABELS[ticket.source] ?? ticket.source }}. It is not linked to a Telegram account, so the bot cannot
-            message anyone about it. Call the person back (their number stays in the office's own records, not in FixFlow).
+            message anyone about it. Call the person back (their number stays in the office's own records, not in HuniOne).
           </p>
         </div>
         <form class="card action" @submit.prevent="close">
@@ -396,4 +417,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .owner-card .inline { display: flex; gap: 8px; flex-wrap: wrap; }
 .owner-card .inline > :first-child { flex: 1 1 260px; }
+.kind { display: flex; gap: 6px; margin: 0 0 6px; }
+.original summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.voice { display: block; width: 100%; max-width: 420px; margin: 8px 0; }
 </style>

@@ -1,4 +1,4 @@
-# Architecture – FixFlow AI
+# Architecture – HuniOne
 
 ![System architecture](architecture.png)
 
@@ -64,7 +64,7 @@ The diagram is drawn from [architecture.html](architecture.html) (open it in a b
 | Code checks renovation dates and workers; the AI only summarises | Rules 1.x are exact, so code is safer and cheaper than AI | The AI summary is a help for staff, never the decision |
 | Docker: photos in the `uploads` folder, `data` and `eval` mounted; the backend runs as a normal user; ports on 127.0.0.1 only | Photos survive a rebuild and are the same whether the backend runs in Docker or in Anaconda; the house rules and seed work inside Docker | Found on Day 7: photo uploads and the seed failed in the all-Docker setup; on 15 Dec a backend image left from 12 Dec answered "not built yet", so the new website showed no tickets. Fix: always `up --build` |
 | Staff-logged complaints (phone, counter, guardhouse) are not linked to any Telegram account | A caller's identity is not checked, so linking the ticket to the unit's registered resident could send their details to the wrong person | Staff call the person back; the bot sends nothing about these tickets |
-| The new-job email has the ticket, type, urgency, place and due time, but not the job note or the resident's words | Email leaves FixFlow and can be forwarded; the details stay behind the contractor login | The contractor must log in to read the job note |
+| The new-job email has the ticket, type, urgency, place and due time, but not the job note or the resident's words | Email leaves HuniOne and can be forwarded; the details stay behind the contractor login | The contractor must log in to read the job note |
 | Same problem: code finds up to 5 open tickets (same type, common area, 48 hours), the AI only picks one or none | Same pattern as the house-rules search: code limits what the AI can choose, so it can join tickets but never invent one, and it sees AI-written job notes, not other residents' words | One extra small AI call when there are candidates; a person can unlink a wrong match |
 | AI cost rows kept when old complaints are deleted, but unlinked | The cost report still adds up; they hold no resident text | – |
 

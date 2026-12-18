@@ -61,23 +61,27 @@ class Settings:
     followup_hour: int
 
 
-def settings(conn: Connection) -> Settings:
+def settings(conn: Connection, property_id: int = 1) -> Settings:
+    """The fee rules of one property (FR-44: every property has its own row)."""
     row = conn.execute(text("SELECT monthly_fee_rm, reminder_day, cutoff_day, followup_hour FROM fee_settings "
-                            "WHERE id = 1")).first()
+                            "WHERE property_id = :p"), {"p": property_id}).first()
     return Settings(money(row.monthly_fee_rm), row.reminder_day, row.cutoff_day, row.followup_hour)
 
 
-def issue(conn: Connection, period: date, user_id: int | None) -> int:
+def issue(conn: Connection, period: date, user_id: int | None, property_id: int = 1) -> int:
     """One invoice per unit for the month (units that already have one are skipped). Returns how many were made."""
-    fee = settings(conn).monthly_fee_rm
+    fee = settings(conn, property_id).monthly_fee_rm
     made = conn.execute(text(
         "INSERT INTO fee_invoices (unit_id, period, amount_rm, issued_by) SELECT id, :p, :a, :u FROM units "
-        "ON CONFLICT (unit_id, period) DO NOTHING RETURNING id"), {"p": period, "a": fee, "u": user_id}).all()
+        "WHERE property_id = :prop ON CONFLICT (unit_id, period) DO NOTHING RETURNING id"),
+        {"p": period, "a": fee, "u": user_id, "prop": property_id}).all()
     return len(made)
 
 
-def invoice_rows(conn: Connection, period: date) -> list[dict[str, Any]]:
-    rows = conn.execute(text(INVOICES_SQL + " WHERE i.period = :p ORDER BY u.unit_no"), {"p": period}).mappings().all()
+def invoice_rows(conn: Connection, period: date, property_id: int | None = None) -> list[dict[str, Any]]:
+    """The month's invoices of one property (or of all, for a single invoice looked up by id)."""
+    rows = conn.execute(text(INVOICES_SQL + " WHERE i.period = :p AND (CAST(:prop AS int) IS NULL OR u.property_id = :prop) "
+                             "ORDER BY u.unit_no"), {"p": period, "prop": property_id}).mappings().all()
     out = []
     for r in rows:
         amount, paid = money(r["amount_rm"]), money(r["paid_rm"])
@@ -122,7 +126,7 @@ def send_fee_email(to: str, kind: str, unit: str, period: date, balance: Decimal
     body, html = layout(title, lines, [("Unit", unit), ("Month", month_name), ("Balance", f"RM {balance:,.2f}")],
                         tone="overdue" if kind == "overdue" else None,
                         after=["Already paid? Please send the receipt to the management office."])
-    send_email(to, f"FixFlow AI: {title}", body, html)
+    send_email(to, f"HuniOne: {title}", body, html)
 
 
 def run_reminders(now: datetime | None = None, only: list[int] | None = None) -> dict[str, int]:
@@ -132,19 +136,22 @@ def run_reminders(now: datetime | None = None, only: list[int] | None = None) ->
 
     now = now or datetime.now(timezone.utc)
     counts = {"sent": 0, "failed": 0, "no_email": 0}
-    with get_engine().begin() as conn:
-        rules = settings(conn)
-        periods = conn.execute(text("SELECT DISTINCT period FROM fee_invoices WHERE period <= :today "
-                                    "AND (CAST(:only AS int[]) IS NULL OR id = ANY(CAST(:only AS int[])))"),
-                               {"today": now.astimezone(MALAYSIA_TIME).date(), "only": only}).scalars().all()
-    for period in periods:
+    with get_engine().begin() as conn:  # FR-44: every property has its own reminder days
+        months = conn.execute(text(
+            "SELECT DISTINCT i.period, u.property_id FROM fee_invoices i JOIN units u ON u.id = i.unit_id "
+            "WHERE i.period <= :today AND (CAST(:only AS int[]) IS NULL OR i.id = ANY(CAST(:only AS int[])))"),
+            {"today": now.astimezone(MALAYSIA_TIME).date(), "only": only}).all()
+        rules_of = {m.property_id: settings(conn, m.property_id) for m in months}
+    for period, property_id in months:
+        rules = rules_of[property_id]
         for kind in reminder_kinds(period, now, rules):
             with get_engine().begin() as conn:  # one month and kind at a time, balances read again here
                 rows = conn.execute(text(
-                    INVOICES_SQL + " WHERE i.period = :p AND (CAST(:only AS int[]) IS NULL OR i.id = ANY(CAST(:only AS int[]))) "
+                    INVOICES_SQL + " WHERE i.period = :p AND u.property_id = :prop "
+                    "AND (CAST(:only AS int[]) IS NULL OR i.id = ANY(CAST(:only AS int[]))) "
                     "AND NOT EXISTS (SELECT 1 FROM fee_reminders r WHERE r.invoice_id = i.id AND r.kind = :k "
                     "AND r.status = 'sent') ORDER BY i.id FOR UPDATE OF i SKIP LOCKED"),
-                    {"p": period, "k": kind, "only": only}).mappings().all()
+                    {"p": period, "k": kind, "only": only, "prop": property_id}).mappings().all()
                 for r in rows:
                     balance = money(r["amount_rm"]) - money(r["paid_rm"])
                     if balance <= 0:

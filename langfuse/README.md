@@ -1,6 +1,6 @@
 # AI tracing with Langfuse (optional)
 
-FixFlow already logs every AI call in its own database (`ai_runs`: step, tokens, time, cost; shown on the Stats
+HuniOne already logs every AI call in its own database (`ai_runs`: step, tokens, time, cost; shown on the Stats
 page). Langfuse adds a **picture of each complaint's AI workflow**: one trace per ticket, with every step in order.
 
 | In Langfuse | What it shows |
@@ -14,9 +14,9 @@ Privacy: Langfuse gets the same **masked** text OpenAI gets (phone, IC and email
 step). No Telegram ids or resident names are added. Tracing is **off** unless both keys are in `.env`, and a
 Langfuse error never changes what happens to a complaint.
 
-## Run Langfuse next to FixFlow
+## Run Langfuse next to HuniOne
 
-Langfuse's own `docker-compose.yml` uses port **3000** (FixFlow's website) and **6379** (FixFlow's Redis).
+Langfuse's own `docker-compose.yml` uses port **3000** (HuniOne's website) and **6379** (HuniOne's Redis).
 `docker-compose.ports.yml` in this folder moves the Langfuse website to **3100** and keeps its Redis off the
 host. It does not change any Langfuse file, and the data stays (same project name `langfuse`).
 
@@ -26,7 +26,7 @@ host. It does not change any Langfuse file, and the data stays (same project nam
    docker compose -p langfuse -f C:\path\to\langfuse\docker-compose.yml -f langfuse\docker-compose.ports.yml up -d
    ```
 3. Open http://localhost:3100, log in, open (or create) a project, then **Settings → API keys → Create**.
-4. Put the keys in FixFlow's `.env` (never in Git, never on a slide):
+4. Put the keys in HuniOne's `.env` (never in Git, never on a slide):
    ```
    LANGFUSE_PUBLIC_KEY=pk-lf-...
    LANGFUSE_SECRET_KEY=sk-lf-...

@@ -5,6 +5,7 @@
 definePageMeta({ roles: ['contractor'] })
 
 interface Job {
+  property?: string // FR-44: which property the job is in
   id: number
   ticket: string
   status: string
@@ -147,6 +148,7 @@ onBeforeUnmount(() => clearInterval(timer))
         <span v-if="job.overdue" class="chip u-emergency">OVERDUE</span>
       </header>
       <dl class="facts">
+        <dt v-if="job.property">Property</dt><dd v-if="job.property">{{ job.property }}</dd>
         <dt>Location</dt><dd>{{ job.where }}</dd>
         <dt>Type</dt><dd class="capitalize">{{ job.type ?? '–' }}</dd>
         <dt>Job</dt><dd>{{ job.job_note ?? '–' }}</dd>

@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fake Telegram · HuniOne testing</title>
+<!-- Inline the HuniOne favicon from frontend/public/favicon.svg so this page works with the backend alone. -->
+<link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 42'%3E%3Cpath fill='%23efa009' d='M2 37h42v2H2zM17 7l10-6v35H17zM29 2l9 6v28h-9zM4 17l11-6v25H4zM39 16l4 2v18h-4z'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='1.8' d='M20 10l4-2m-4 7 4-2m-4 7 4-2m-4 7 4-2m-4 7 4-2M7 19l5-2m-5 7 5-2m-5 7 5-2m-5 7 5-2M31 9l4 2m-4 4 4 2m-4 4 4 2m-4 4 4 2'/%3E%3C/svg%3E">
+<!-- FR-53: a separate testing website (not the staff website). Pretend residents chat with the real HuniOne bot.
+     Served by the backend at /fake-telegram, only with FAKE_TELEGRAM=on and only on this computer. -->
+<style>
+  /* Standalone counterpart to the HuniOne dashboard tokens in frontend/app/assets/main.css. */
+  :root {
+    --ink: #191c21; --accent: #202329; --gold: #ffb329; --tint: #fff0cb;
+    --muted: #505965; --line: #e4e6e9; --field: #cbd0d6; --soft: #f4f5f6;
+    --red: #b82638; --radius: 18px; --edge: clamp(16px, 2vw, 36px);
+    --space: clamp(16px, 1.4vw, 22px);
+    font: 400 15px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    color: var(--ink); font-variant-numeric: tabular-nums; color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+    background: linear-gradient(180deg, #d2dfe9 76px, #e4e7e8 50%, #e9e0cb);
+  }
+  h1, h2, p { margin: 0; }
+  h1, h2 { font-size: 19px; letter-spacing: -.03em; line-height: 1.3; }
+  button, input { font: inherit; font-size: 14px; color: inherit; min-width: 0; }
+  input { border: 1px solid var(--field); border-radius: 10px; padding: 9px 12px; background: white; width: 100%; }
+  input::placeholder { color: #606973; }
+  button, .tool {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    border: 0; border-radius: 9px; background: none; padding: 0; font-weight: 600; cursor: pointer;
+    transition: background-color .15s, color .15s, border-color .15s;
+  }
+  button:disabled, .tool:has(:disabled) { opacity: .55; cursor: default; }
+  :focus-visible, .tool:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+  input:focus, .editor:focus-within { outline: 3px solid #d696233d; outline-offset: 0; border-color: var(--accent); }
+  .i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  .btn, .kb button { padding: 9px 14px; min-height: 40px; background: var(--accent); color: white; line-height: 1.35; }
+  .btn .i { color: var(--gold); }
+  .btn:hover:enabled { background: #080a0c; }
+  .light, .kb button { color: var(--ink); border: 1px solid var(--field); background: white; font-weight: 550; }
+  .light .i { color: var(--muted); }
+  .light:hover:enabled, .kb button:hover { background: var(--tint); border-color: var(--accent); }
+  .tool { position: relative; color: var(--muted); width: 38px; height: 38px; border-radius: 50%; }
+  .tool .i { width: 20px; height: 20px; }
+  .tool:hover { background: var(--tint); color: var(--ink); }
+  .mast, .workspace { width: min(100%, 1700px); margin-inline: auto; padding-inline: var(--edge); }
+  .mast, .brand, .mode, .row, .top, .bar, .editor, .phone, .commands, .chips, .linked, .tip { display: flex; align-items: center; gap: 10px; }
+  .mast { height: 80px; flex: none; }
+  .brand { font-size: 26px; font-weight: 800; letter-spacing: -.045em; }
+  .brand img { width: 37px; }
+  .mast h1 { font-weight: 600; padding-left: 18px; margin-left: 8px; border-left: 1px solid #20232935; }
+  .mode, #guideBtn { border-radius: 24px; height: 40px; padding: 0 16px; font-size: 13.5px; font-weight: 600; }
+  .mode { margin-left: auto; background: var(--accent); color: white; box-shadow: 0 5px 14px #242a351a; gap: 8px; }
+  .mode::before { content: ''; width: 8px; height: 8px; background: var(--gold); border-radius: 50%; }
+  #guideBtn { background: white; }
+  #guideBtn:hover { background: var(--tint); }
+  .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(300px, 26vw, 380px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr); gap: var(--space); padding-bottom: var(--edge); }
+  .side, .chat, dialog {
+    background: white; border: 1px solid #ffffffcc; border-radius: var(--radius); min-width: 0;
+    box-shadow: 0 2px 10px #252d3b0b; overflow-wrap: anywhere;
+  }
+  .side, .chat { display: flex; flex-direction: column; overflow: hidden; }
+  .side header { padding: var(--space) var(--space) 14px; }
+  .count { white-space: nowrap; background: var(--soft); color: var(--muted); font-size: 12px; font-weight: 650; border-radius: 7px; padding: 2px 7px; }
+  .row > button:first-of-type { margin-left: auto; }
+  #addBtn { min-height: 36px; padding: 7px 12px; }
+  .property, .search { display: flex; position: relative; align-items: center; }
+  .property { margin-top: 14px; }
+  .search { margin-top: 8px; }
+  .property .i, .search .i { position: absolute; left: 12px; color: var(--muted); pointer-events: none; }
+  .property select {
+    appearance: none; width: 100%; min-width: 0; padding: 9px 36px 9px 38px; text-overflow: ellipsis;
+    border-radius: 10px; border: 1px solid var(--field); color: var(--ink); background: white;
+    font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .property select:has(option:checked:not(:first-child)) { background: var(--tint); border-color: #e5c47d; }
+  .property option { background: white; color: var(--ink); }
+  .property .i:last-child { left: auto; right: 12px; width: 16px; }
+  .search input { padding-left: 38px; background: var(--soft); border-color: transparent; }
+  .search input:focus { background: white; border-color: var(--accent); }
+  .list { flex: 1; overflow-y: auto; padding: 3px 10px 12px; }
+  .acc:not(.on) .avatar { background: var(--avatar); }
+  .acc { width: 100%; text-align: left; justify-content: flex-start; padding: 12px; gap: 12px; border-radius: 13px; }
+  .acc + .acc { margin-top: 3px; }
+  .acc:hover { background: var(--soft); }
+  .acc.on { background: var(--tint); }
+  .acc.on .avatar, .top .avatar { background: var(--accent); color: var(--gold); }
+  .acc.on::after { content: ''; margin-left: auto; width: 7px; height: 7px; background: #efa009; border-radius: 50%; flex: none; }
+  .avatar { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 14px; font-weight: 700; }
+  .who, .acc .text { min-width: 0; flex: 1; }
+  /* Unread bot messages per test account (kept in Redis, so they survive a refresh). */
+  .unread { margin-left: auto; flex: none; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; display: grid; place-items: center; background: #e2483d; color: white; font-size: 12px; font-weight: 700; }
+  .acc.on::after { display: none; }
+  .unread-total { white-space: nowrap; background: #e2483d; color: white; border-radius: 11px; font-size: 12px; font-weight: 700; padding: 2px 8px; }
+  .acc strong { font-weight: 650; font-size: 15px; }
+  small { display: block; font-size: 12.5px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+  .acc strong, .acc small, .who strong, .who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tip { padding: 16px var(--space); border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+  .tip .i { color: #86600e; }
+  .no-match { padding: 24px 14px; color: var(--muted); text-align: center; font-size: 14px; }
+  .top { padding: 16px var(--space); border-bottom: 1px solid var(--line); gap: 12px; }
+  .top .avatar { width: 46px; height: 46px; }
+  .top strong { font-size: 18px; line-height: 1.35; letter-spacing: -.025em; }
+  .who { flex: 1; }
+  .linked { gap: 4px; font-size: 11.5px; font-weight: 650; color: #08684a; background: #e6f4ee; border-radius: 7px; padding: 3px 7px; }
+  .linked .i { width: 14px; height: 14px; stroke-width: 2; }
+  .top .btn { min-height: 36px; padding: 8px 12px; font-size: 13px; }
+  .top .btn .i { width: 16px; height: 16px; }
+  #removeBtn:is(:hover,:focus-visible) { border-color: var(--red); background: #fff1f3; color: var(--red); }
+  #removeBtn:hover .i { color: inherit; }
+  #back { display: none; }
+  .err { background: #fff1f3; color: #a11726; padding: 9px var(--space); font-size: 14px; }
+  .thread { flex: 1; min-height: 0; position: relative; isolation: isolate; background: linear-gradient(#eef3f7, #f6f5f1 72%, #f9f3e4); }
+  .skyline { position: absolute; inset: auto 0 0; width: 100%; max-height: 58%; z-index: -1; opacity: .28; }
+  .thread:has(.empty) .skyline { opacity: .73; }
+  .msgs { display: flex; flex-direction: column; height: 100%; overflow-y: auto; padding: 20px clamp(16px, 3vw, 52px); gap: 11px; }
+  .msgs > * { flex: none; }
+  .empty { margin: auto; text-align: center; max-width: 375px; padding-bottom: min(8vh, 6vw); }
+  .empty h2 { font-size: clamp(21px, 2vw, 27px); margin-bottom: 6px; letter-spacing: -.04em; }
+  .empty p, dialog p, dialog ol { color: var(--muted); font-size: 14px; }
+  .empty .btn { margin-top: 18px; padding-inline: 20px; }
+  .plane { display: block; width: 112px; margin: 0 auto 12px; }
+  .date { align-self: center; border-radius: 30px; background: #fffD; color: var(--muted); font-size: 12px; padding: 4px 13px; font-weight: 600; }
+  .b { max-width: min(76%, 660px); padding: 10px 15px 8px; border-radius: 16px; background: white; box-shadow: 0 1px 4px #222b3810; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .b.bot { align-self: flex-start; border-bottom-left-radius: 4px; }
+  .sender { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+  .sender img { width: 18px; }
+  .b.me { align-self: flex-end; border-bottom-right-radius: 4px; background: var(--accent); color: white; }
+  .t { text-align: right; font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .me .t { color: #d1d6de; }
+  .kb, .typing { align-self: flex-start; }
+  .kb button { background: var(--tint); border-color: #e5c47d; }
+  .typing { color: var(--muted); font-size: 13px; font-weight: 550; border-radius: 12px; padding: 6px 12px; background: #fffe; }
+  .phone, .commands { border-top: 1px solid var(--line); padding: 14px var(--space); }
+  .phone { background: #fff7e4; }
+  .phone input { max-width: 380px; }
+  .commands { align-items: flex-start; padding-bottom: 0; font-size: 13px; }
+  .chips { flex-wrap: wrap; gap: 7px; flex: 1; min-width: 0; max-height: 24dvh; overflow-y: auto; }
+  .commands button { border-radius: 24px; min-height: 32px; padding: 5px 12px; font-size: 13px; font-weight: 550; }
+  .chips button { background: var(--soft); max-width: 100%; overflow-wrap: anywhere; }
+  .chips button:hover:enabled, #more[aria-expanded=true] { background: var(--tint); }
+  .commands .label { display: flex; align-items: center; gap: 5px; height: 32px; font-weight: 600; }
+  .commands .label .i { color: #af6c00; width: 16px; }
+  #more { padding-inline: 9px; }
+  #more .i { width: 15px; }
+  #more[aria-expanded=true] .i { transform: rotate(180deg); }
+  .chips:not(.expanded) .extra { display: none; }
+  .bar { padding: 14px var(--space) var(--space); }
+  .editor { min-width: 0; flex: 1; background: white; border: 1px solid var(--field); border-radius: 15px; gap: 0; padding: 5px 7px; }
+  .editor #text { flex: 1; outline: none; background: none; border: 0; padding: 6px 12px; font-size: 15px; }
+  .attachments { display: flex; padding-right: 6px; margin-right: 2px; border-right: 1px solid var(--line); }
+  .tool input { position: absolute; inset: 0; opacity: 0; cursor: pointer; padding: 0; }
+  #sendBtn { min-height: 50px; border-radius: 14px; padding-inline: 20px; gap: 10px; }
+  #recBtn.rec { background: var(--red); color: white; border-radius: 9px; width: auto; padding: 0 10px; }
+  #recBtn:not(.rec) span, #recBtn.rec .i { display: none; }
+  dialog { width: min(430px, 94%); max-height: 90dvh; margin: auto; padding: 22px; color: var(--ink); box-shadow: 0 20px 60px #0d2d2038; }
+  dialog::backdrop { background: #16202d55; backdrop-filter: blur(3px); }
+  dialog ol { padding-left: 20px; }
+  dialog li + li { margin-top: 10px; }
+  dialog .btn { margin-top: 18px; width: 100%; }
+  dialog form label { display: block; font-weight: 600; font-size: 14px; margin-block: 16px 5px; }
+  dialog .err { margin-top: 12px; border-radius: 9px; }
+  @keyframes enter { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: no-preference) {
+    .workspace, dialog[open], .msgs.enter { animation: enter 200ms cubic-bezier(.2,.7,.3,1); }
+  }
+  @media (max-width: 1100px) {
+    .commands .label { display: none; }
+    .top .btn { width: 38px; height: 38px; padding: 0; }
+    .top .btn span { display: none; }
+    .top .btn .i { width: 18px; height: 18px; }
+  }
+  @media (max-width: 840px) {
+    :root { --edge: 12px; --space: 13px; }
+    .workspace { grid-template-columns: minmax(0, 1fr); }
+    .workspace:not(.in-chat) .chat, .workspace.in-chat .side { display: none; }
+    #back { display: inline-flex; }
+    .mast { height: 66px; }
+    .brand { font-size: 22px; gap: 7px; }
+    .brand img { width: 30px; }
+    .mast h1 { font-size: 16px; padding-left: 12px; margin-left: 2px; }
+    .mode, #guideBtn { height: 36px; }
+    .side header { padding: 16px; }
+    .top { gap: 8px; padding: 12px; }
+    .top strong { font-size: 16px; }
+    .top .avatar { width: 38px; height: 38px; }
+    .b { max-width: 88%; }
+    .workspace:not(.in-chat) .side:has(.err:not([hidden])) .tip { display: none; }
+    input, .property select, .editor #text { font-size: 16px; }
+  }
+  @media (max-width: 585px) {
+    :root { --edge: 8px; --space: 10px; }
+    .mast { padding-inline: 14px; height: 60px; gap: 8px; }
+    .brand { font-size: 20px; }
+    .mast h1 { font-size: 14px; }
+    #guideBtn { width: 34px; height: 34px; padding: 0; }
+    #guideBtn span, #sendBtn span, .phone > .i { display: none; }
+    .mode { height: 30px; font-size: 11px; gap: 6px; padding: 0 10px; }
+    .mode::before { width: 6px; height: 6px; }
+    .top { padding: 12px 8px; gap: 5px; }
+    .top .btn { border: none; }
+    .who { margin-left: 3px; }
+    .who small { font-size: 12px; white-space: normal; }
+    .linked { padding: 0; background: transparent; }
+    .linked span { display: none; }
+    .linked .i { width: 17px; height: 17px; }
+    .msgs { padding: 14px 12px; gap: 9px; }
+    .empty p { padding-inline: 8px; }
+    .thread:has(.empty) .skyline { max-height: 38%; height: 27vw; }
+    .commands, .bar, .phone { padding: 9px; gap: 6px; }
+    .commands { padding-bottom: 0; }
+    .commands button { padding-inline: 10px; }
+    .chips:not(.expanded) .compact-hide { display: none; }
+    .editor { padding: 3px; }
+    .editor #text { padding: 5px 6px; }
+    .tool { width: 34px; }
+    .attachments { padding-right: 2px; }
+    #sendBtn { min-height: 46px; width: 46px; padding: 0; }
+    #sendBtn .i { width: 20px; height: 20px; }
+    .phone .btn { padding-inline: 10px; }
+    .phone input { padding: 8px; }
+  }
+  @media (max-width: 385px) {
+    .mast { padding-inline: 10px; }
+    .brand img { width: 24px; }
+    .mast h1 { font-size: 13px; padding-left: 8px; }
+    .mode { padding-inline: 7px; }
+    .top .avatar { display: none; }
+    .tool { width: 31px; }
+  }
+  @media (max-width: 350px) { .brand img { display: none; } }
+  @media (max-height: 525px) {
+    .mast { display: none; }
+    .workspace { padding-top: 6px; padding-bottom: 6px; }
+    .top, .phone, .bar, .commands, .side header { padding-block: 5px; }
+    .tip { display: none; }
+    .empty { padding-bottom: 0; }
+    .plane { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="mast">
+  <div class="brand"><img id="logo" alt="">HuniOne</div>
+  <h1>Fake Telegram</h1>
+  <span class="mode">Test mode</span>
+  <button id="guideBtn" aria-label="How to use Fake Telegram" title="How to use">
+    <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.5 2.6q-1.5.8-1.5 2M12 17h.01"/></svg>
+    <span>How to use</span>
+  </button>
+</header>
+<div class="workspace" id="workspace">
+  <aside class="side" aria-label="Test accounts">
+    <header>
+      <div class="row">
+        <h2>Test accounts</h2>
+        <span class="count" id="count"></span>
+        <span class="unread-total" id="unreadTotal" hidden></span>
+        <button class="btn" id="addBtn" aria-label="Add test account">
+          <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Add
+        </button>
+      </div>
+      <label class="property">
+        <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21V7h5m0 14V3h9v18m0-12h4v12H3M11 7h.1m2.9 0h.1m-3.1 4h.1m2.9 0h.1M11 15h.1m2.9 0h.1M12 21v-3h1v3"/></svg>
+        <select id="propertyFilter" aria-label="Filter test accounts by property (JMB)">
+          <option value="">All properties</option>
+        </select>
+        <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </label>
+      <label class="search">
+        <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5"/></svg>
+        <input id="search" type="search" placeholder="Search name, unit or property" aria-label="Search accounts by name, unit or property">
+      </label>
+    </header>
+    <div class="err" id="listError" role="alert" hidden></div>
+    <div class="list" id="list"></div>
+    <div class="tip">
+      <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2Q7 5 4 5v7q0 6 8 10 8-4 8-10V5q-3 0-8-3M9 12l2 2 4-4"/></svg>
+      Messages stay off Telegram.
+    </div>
+  </aside>
+
+  <main class="chat" aria-label="Chat with HuniOne">
+    <div class="top" id="top" hidden>
+      <button class="tool" id="back" aria-label="Back to accounts"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+      <div class="avatar" id="topAvatar" aria-hidden="true"></div>
+      <div class="who">
+        <div class="row">
+          <strong id="topName"></strong>
+          <span id="linked" class="linked" title="Phone linked" hidden>
+            <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+            <span>Linked</span>
+          </span>
+        </div>
+        <small id="topWhere"></small>
+      </div>
+      <button class="btn light" id="clearBtn" type="button" aria-label="Clear chat" title="Clear chat">
+        <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 14 10-10q1.5-1.5 3 0l5 5q1 1 0 2L11 21H8l-5-5q-1-1 0-2zM8 9l8 8m-5 4h10"/></svg>
+        <span>Clear chat</span>
+      </button>
+      <button class="btn light" id="removeBtn" type="button" aria-label="Remove account" title="Remove account">
+        <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/></svg>
+        <span>Remove</span>
+      </button>
+    </div>
+    <div class="err" id="err" role="alert" hidden></div>
+    <div class="thread">
+    <!-- A quiet residential skyline, kept behind the conversation. -->
+    <svg class="skyline" viewBox="0 0 1100 234" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <pattern id="windows" width="13" height="16" patternUnits="userSpaceOnUse">
+          <path fill="#f7f7f4" d="M4 4h6v8H4z"/>
+        </pattern>
+        <g id="tower">
+          <path fill="#b0c3cf" d="M0 24 49 9l33 12v189H0z"/>
+          <path fill="#d0dce1" d="M0 24 49 9v201H0z"/>
+          <path fill="#bccdd5" d="M10 18V7L42 0l26 8v9L49 9z"/>
+          <path fill="url(#windows)" d="M2 29h76v180H2z"/>
+          <path stroke="#e9eeed" stroke-width="4" fill="none" d="M-3 24 49 9l36 12M-3 55l52-12 36 10M-3 86l52-9 36 8M-3 117l52-6 36 6M-3 148l52-3 36 4M-3 179h88M49 10v194"/>
+        </g>
+        <g id="tree">
+          <path fill="#9fb4af" d="M-4-9Q-27-8-21-31q1-20 11-20 9-22 22 0 13 7 10 27Q22-7-4-9"/>
+          <path fill="none" stroke="#e3e8e1" stroke-width="2" d="M0 0v-51m0 29 12-13M0-29l-10-12"/>
+        </g>
+      </defs>
+      <circle cx="907" cy="112" r="43" fill="#ffdb8b"/>
+      <path fill="white" d="M150 56q21-7 30-5 17-20 35-6 14-1 17 6l29 5zm655 24q27-9 41-7 17-25 41-4 21-3 29 7l29 4z"/>
+      <path fill="#dce2e3" d="M0 150h75v-35h28v-17h33v65h64v-26h22v-24h35v43h38v-22h37v34h53v-18h18v-22h17v50h132v-23h34v22h63v-26h34v-12h27v31h40v-43h39v32h33v-16h37v-21h22v25h49V99h62v35h116v99H0z"/>
+      <path fill="#c7d3d7" d="M0 208q170-56 365-16t350-4q194-30 385 1v45H0z"/>
+      <use href="#tower" transform="translate(140 90) scale(.68)"/>
+      <use href="#tower" transform="translate(12 22) scale(1.14)"/>
+      <use href="#tower" transform="translate(75 64) scale(.87)"/>
+      <use href="#tower" transform="translate(1006 69) scale(-.84 .84)"/>
+      <use href="#tower" transform="translate(1090 8) scale(-1.13 1.13)"/>
+      <path fill="#c1ceca" d="M0 186q230 8 407 34t393-9q116-25 300-24v47H0z"/>
+      <use href="#tree" x="24" y="213"/><use href="#tree" x="128" y="224"/>
+      <use href="#tree" transform="translate(170 223) scale(.65)"/>
+      <use href="#tree" transform="translate(240 232) scale(.85)"/>
+      <use href="#tree" transform="translate(840 229) scale(.8)"/>
+      <use href="#tree" x="934" y="218"/><use href="#tree" transform="translate(970 220) scale(.7)"/>
+      <use href="#tree" transform="translate(1060 221) scale(1.3)"/>
+      <path fill="#adbfbb" d="M0 212q134-11 325 22H0zm775 22q191-35 325-22v22z"/>
+    </svg>
+      <div class="msgs" id="msgs" role="log" aria-label="Messages" aria-live="polite"></div>
+    </div>
+    <form class="phone" id="phoneForm" hidden>
+      <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>
+      <input id="phone" type="tel" maxlength="30" placeholder="Phone number, e.g. +60 12-000 0001" aria-label="Phone number to share">
+      <button class="btn" type="submit">Share</button><button class="btn light" type="button" id="phoneCancel">Cancel</button>
+    </form>
+    <div class="commands" id="commands" hidden>
+      <span class="label"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 10-13h-8z"/></svg>Quick messages</span>
+      <div class="chips" id="chips" role="group" aria-label="Send a quick message"></div>
+      <button id="more" aria-controls="chips" aria-expanded="false" class="light">
+        <span>More</span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </div>
+    <form class="bar" id="bar" hidden>
+      <div class="editor">
+        <div class="attachments">
+          <label class="tool" title="Send a photo">
+            <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m3 17 5-5 4 4 4-3 5 5"/><circle cx="15" cy="9" r="1.5"/></svg>
+            <input type="file" accept="image/jpeg,image/png" data-kind="photo" aria-label="Send a photo">
+          </label>
+          <label class="tool" title="Send a video">
+            <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></svg>
+            <input type="file" accept="video/*" data-kind="video" aria-label="Send a video">
+          </label>
+          <label class="tool" title="Send an audio file as a voice note">
+            <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 17V5l12-2v12M8 9l12-2"/><ellipse cx="5" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/></svg>
+            <input type="file" accept="audio/*" data-kind="voice" aria-label="Send an audio file as a voice note">
+          </label>
+        </div>
+        <input type="text" id="text" maxlength="4000" autocomplete="off" placeholder="Message or caption" aria-label="Message or caption">
+        <button id="recBtn" class="tool" type="button" title="Record a voice note" aria-label="Record a voice note">
+          <svg class="i" aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3 0h6"/></svg>
+          <span>■ Stop</span>
+        </button>
+      </div>
+      <button class="btn" type="submit" id="sendBtn" aria-label="Send">
+        <span>Send</span><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8zM11 13 21 3"/></svg>
+      </button>
+    </form>
+  </main>
+</div>
+
+<template id="welcome">
+  <div class="empty">
+    <svg class="plane" viewBox="0 0 120 84" aria-hidden="true">
+      <circle cx="62" cy="43" r="39" fill="#ffe7ae"/>
+      <path fill="none" d="M4 72c35-15 24 11 11 4S22 53 43 55" stroke="#8e7f5b" stroke-dasharray="3 4" stroke-linecap="round" stroke-width="1.7"/>
+      <path fill="white" stroke="#202329" stroke-width="2.5" stroke-linejoin="round" d="m29 34 68-23-21 60-19-17-10 10-1-21z"/>
+      <path fill="#ffb329" stroke="#202329" stroke-width="2.5" stroke-linejoin="round" d="m46 43 51-32-43 40-7 13z"/>
+      <path fill="#202329" d="m47 64 7-14 5 5zM108 33q1 6 6 7-5 0-6 7-1-6-6-7 5-1 6-7z"/>
+      <path stroke="#efa009" stroke-width="2" stroke-linecap="round" d="M15 19h8m-4-4v8m80 40h5m-2.5-2.5v5"/>
+    </svg>
+    <h2></h2>
+    <p></p>
+    <button class="btn"></button>
+  </div>
+</template>
+<dialog id="addDialog" aria-labelledby="addTitle">
+  <div class="row"><h2 id="addTitle">Add test account</h2><button class="tool" aria-label="Close" data-close><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+  <p>Each account acts as a separate phone.</p>
+  <form id="addForm">
+    <label for="newName">Account name</label>
+    <input id="newName" required autofocus maxlength="40" placeholder="e.g. Ali (Seri Murni)" autocomplete="off">
+    <div id="addError" class="err" role="alert" hidden></div>
+    <button class="btn" type="submit">Add account</button>
+  </form>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="row"><h2 id="guideTitle">How to use Fake Telegram</h2><button class="tool" aria-label="Close" data-close><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+  <ol>
+    <li>Choose a test account or add one for a new resident.</li>
+    <li>Send <strong>/start</strong>. Register with an office code or choose <strong>Share my phone number</strong> and enter the number on the staff Residents page.</li>
+    <li>Type a message or choose a quick message to send it immediately. To add a caption, type it before choosing a photo or video.</li>
+    <li>Use the microphone to record a voice note. Press Stop to send it.</li>
+  </ol>
+  <p>You’re chatting with the real HuniOne bot. It can create tickets and bookings in this system. Messages stay off Telegram.</p>
+</dialog>
+
+<script>
+// Works at /fake-telegram (backend) and through the staff website's /api proxy (its Telegram Simulator button).
+const API = location.pathname.replace(/\/fake-telegram\/?$/, '') + '/fake-telegram/api'
+const SAMPLES = ['/start', 'help', 'my tickets', 'my bookings', 'link my phone', 'Paip bocor di dapur',
+  'Book badminton Saturday 10am', 'berapa yuran saya', 'guardhouse number', '我家厨房水管漏水', 'லிஃப்ட் வேலை செய்யவில்லை']
+const COLORS = ['#dce9f4', '#ffedbe', '#d9e6ee', '#e7e3f5', '#d8eee6', '#fce1d6', '#ece7dc']
+const $ = id => document.getElementById(id)
+let accounts = [], chosen = null, lines = [], busy = false, recorder = null
+
+const initials = n => n.replace(/\s*\([^)]*\)$/, '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(w => Array.from(w)[0].toUpperCase()).join('')
+const color = n => COLORS[n % COLORS.length]
+const time = at => new Date(at * 1000).toLocaleTimeString('en-MY', { hour: '2-digit', minute: '2-digit' })
+function showError(text) {
+  for (const id of ['err', 'listError']) {
+    $(id).textContent = text
+    $(id).hidden = !text || (id === 'listError' ? chosen !== null : chosen === null)
+  }
+}
+
+async function call(path, options = {}) {
+  const res = await fetch(API + path, { headers: { 'Content-Type': 'application/json' }, ...options })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong (' + res.status + ').')
+  return data
+}
+
+$('logo').src = document.querySelector('link[rel=icon]').href
+$('guideBtn').onclick = () => $('guide').showModal()
+$('addBtn').onclick = () => { $('addError').hidden = true; $('addDialog').showModal() }
+document.querySelectorAll('[data-close]').forEach(btn => btn.onclick = () => btn.closest('dialog').close())
+$('search').oninput = () => {
+  if (chosen === null && !$('search').value.trim()) openFirstMatch()
+  else drawList()
+}
+$('propertyFilter').onchange = openFirstMatch
+$('back').onclick = () => {
+  $('workspace').classList.remove('in-chat')
+  $('list').querySelector('.on')?.focus()
+}
+
+function expandSamples(expanded) {
+  $('chips').classList.toggle('expanded', expanded)
+  $('more').setAttribute('aria-expanded', expanded)
+  $('more').querySelector('span').textContent = expanded ? 'Less' : 'More'
+  if (!expanded) $('chips').scrollTop = 0
+}
+$('more').onclick = () => expandSamples(!$('chips').classList.contains('expanded'))
+
+// Use the registered property, even when the test account name mentions a different JMB.
+const accountProperty = a => a.property || 'Not registered yet'
+function refreshPropertyFilter() {
+  const filter = $('propertyFilter')
+  const selected = filter.value
+  const counts = new Map()
+  for (const a of accounts) {
+    const property = accountProperty(a)
+    counts.set(property, (counts.get(property) || 0) + 1)
+  }
+  filter.replaceChildren(new Option(`All properties (${accounts.length})`, ''))
+  for (const property of [...counts.keys()].sort((a, b) => a.localeCompare(b))) {
+    filter.add(new Option(`${property} (${counts.get(property)})`, property))
+  }
+  if (counts.has(selected)) filter.value = selected
+}
+
+function matchingAccounts() {
+  const query = $('search').value.trim().toLowerCase()
+  const property = $('propertyFilter').value
+  return accounts.filter(a =>
+    (!property || accountProperty(a) === property) &&
+    [a.name, a.unit, a.property].join(' ').toLowerCase().includes(query)
+  )
+}
+
+function openFirstMatch() {
+  $('list').scrollTop = 0
+  return open(matchingAccounts()[0]?.number ?? null)
+}
+
+function drawList() {
+  const visible = matchingAccounts()
+  $('count').textContent = visible.length
+  $('list').replaceChildren()
+  for (const a of visible) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'acc' + (a.number === chosen ? ' on' : '')
+    b.setAttribute('aria-pressed', a.number === chosen)
+    b.innerHTML = '<span class="avatar" aria-hidden="true"></span><span class="text"><strong></strong><small></small></span>'
+    b.querySelector('.avatar').textContent = initials(a.name)
+    if (a.unread && a.number !== chosen) {
+      const badge = document.createElement('span')
+      badge.className = 'unread'
+      badge.textContent = a.unread > 99 ? '99+' : a.unread
+      badge.setAttribute('aria-label', a.unread + ' unread')
+      b.append(badge)
+    }
+    b.style.setProperty('--avatar', color(a.number))
+    b.querySelector('strong').textContent = a.name
+    b.querySelector('small').textContent = a.unit ? a.unit + ' · ' + a.property : 'Not registered yet'
+    b.title = a.name + ' · ' + b.querySelector('small').textContent
+    b.onclick = () => open(a.number)
+    $('list').append(b)
+  }
+  if (!visible.length) {
+    const note = document.createElement('p')
+    note.className = 'no-match'
+    note.textContent = $('search').value.trim() ? 'No matching accounts.' : 'Add an account to start testing.'
+    $('list').append(note)
+  }
+}
+
+function welcome() {
+  const el = $('welcome').content.cloneNode(true)
+  const selected = chosen !== null
+  el.querySelector('h2').textContent = selected ? 'Chat with HuniOne' : 'Choose a test account'
+  el.querySelector('p').textContent = selected
+    ? 'Start a conversation as ' + $('topName').textContent + '.'
+    : 'Select a resident or add a new test account.'
+  const btn = el.querySelector('button')
+  btn.textContent = selected ? 'Send /start' : 'Add test account'
+  btn.onclick = () => selected ? send({ kind: 'text', text: '/start' }) : $('addBtn').click()
+  $('msgs').replaceChildren(el)
+}
+
+function drawChat() {
+  const box = $('msgs'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60
+  box.replaceChildren()
+  if (!lines.length) { welcome(); return }
+  const today = new Date().toDateString()
+  let lastDate = ''
+  lines.forEach((l, i) => {
+    const date = new Date(l.at * 1000)
+    if (l.at && date.toDateString() !== lastDate) {
+      lastDate = date.toDateString()
+      const label = document.createElement('div')
+      label.className = 'date'
+      label.textContent = lastDate === today ? 'Today' : date.toLocaleDateString('en-GB', { dateStyle: 'medium' })
+      box.append(label)
+    }
+    const d = document.createElement('div')
+    d.className = 'b ' + (l.from === 'bot' ? 'bot' : 'me')
+    if (l.from === 'bot') {
+      const sender = document.createElement('div')
+      sender.className = 'sender'
+      const logo = new Image()
+      logo.src = $('logo').src; logo.alt = ''
+      sender.append(logo, 'HuniOne')
+      d.append(sender)
+    }
+    d.append(l.text)
+    const t = document.createElement('div'); t.className = 't'; t.textContent = l.at ? time(l.at) : ''
+    d.append(t); box.append(d)
+    if (l.from === 'bot' && l.share_phone && i === lines.length - 1) {
+      const kb = document.createElement('div'); kb.className = 'kb'
+      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Share my phone number'
+      btn.onclick = () => { $('phoneForm').hidden = false; $('phone').focus(); box.scrollTop = box.scrollHeight }
+      kb.append(btn); box.append(kb)
+    }
+  })
+  if (busy) { const t = document.createElement('div'); t.className = 'typing'; t.textContent = 'HuniOne is typing…'; box.append(t) }
+  if (atBottom || busy) box.scrollTop = box.scrollHeight
+}
+
+function drawTop() {
+  const a = accounts.find(x => x.number === chosen)
+  for (const id of ['top', 'commands', 'bar']) $(id).hidden = !a
+  if (!a) {
+    $('workspace').classList.remove('in-chat')
+    $('phoneForm').hidden = true
+    welcome()
+    return
+  }
+  $('topAvatar').textContent = initials(a.name)
+  $('topName').textContent = a.name
+  $('topName').title = a.name
+  $('linked').hidden = !a.profile
+  $('topWhere').textContent = a.unit ? a.unit + ' · ' + a.property : 'Not registered – send /start'
+}
+
+function drawUnread() {
+  const total = accounts.reduce((sum, a) => sum + (a.number === chosen ? 0 : a.unread || 0), 0)
+  $('unreadTotal').hidden = !total
+  $('unreadTotal').textContent = total > 99 ? '99+' : total
+  $('unreadTotal').title = $('unreadTotal').ariaLabel = total + ' unread messages'
+  document.title = (total ? `(${total}) ` : '') + 'Fake Telegram · HuniOne testing'
+}
+
+async function loadAccounts() {
+  accounts = (await call('')).accounts
+  for (const a of accounts) if (a.number === chosen) a.unread = 0
+  drawUnread()
+  refreshPropertyFilter()
+  if (chosen !== null && !accounts.some(a => a.number === chosen)) chosen = null
+  drawList(); drawTop()
+}
+
+// Ignore delayed history responses after a switch, send or clear.
+let historyVersion = 0
+async function loadChat() {
+  if (chosen === null) return
+  const version = ++historyVersion
+  const fresh = await call(`/${chosen}/messages`)
+  if (version !== historyVersion) return
+  if (fresh.length !== lines.length || fresh.at(-1)?.at !== lines.at(-1)?.at) { lines = fresh; drawChat() }
+}
+
+async function open(number) {
+  if (number !== chosen && (recorder || busy)) {
+    showError('Finish recording or sending before switching accounts.')
+    $('workspace').classList.add('in-chat')
+    return
+  }
+  const box = $('msgs')
+  if (chosen !== number) {
+    $('phoneForm').hidden = true
+    $('phone').value = ''; $('text').value = ''
+    showError(''); expandSamples(false)
+    historyVersion++
+    chosen = number; lines = []
+    box.replaceChildren()
+    box.classList.add('enter')
+    box.onanimationend = () => box.classList.remove('enter')
+  }
+  const opened = accounts.find(a => a.number === number)
+  if (opened) opened.unread = 0  // opening a conversation marks its messages read
+  drawUnread()
+  // A property change can keep the same first account or leave no matches.
+  drawList(); drawTop()
+  if (number === null) return
+  $('workspace').classList.add('in-chat')
+  if (!busy) {
+    await loadChat().catch(e => { if (chosen === number) showError(e.message) })
+    if (chosen === number && !lines.length) welcome()
+  }
+}
+
+function setBusy(value) {
+  busy = value
+  for (const el of document.querySelectorAll('#propertyFilter, #sendBtn, .chips button, .attachments input, #recBtn, #addBtn, #back, #clearBtn, #removeBtn')) {
+    el.disabled = value
+  }
+}
+
+async function send(body) {
+  if (chosen === null || busy) return
+  historyVersion++
+  setBusy(true); showError('')
+  lines.push({ from: 'resident', text: body.text || { photo: '📷 Photo', voice: '🎤 Voice note', video: '🎥 Video', contact: '📱 ' + body.phone }[body.kind] || '…', at: Date.now() / 1000 })
+  drawChat()
+  try {
+    lines = await call(`/${chosen}/send`, { method: 'POST', body: JSON.stringify(body) })
+    await loadAccounts()
+  } catch (e) {
+    showError(e.message)
+    lines = await call(`/${chosen}/messages`).catch(() => lines)
+  } finally {
+    setBusy(false)
+    if (chosen !== null) drawChat()
+  }
+}
+
+const asBase64 = blob => new Promise((resolve, reject) => {
+  const r = new FileReader()
+  r.onload = () => resolve(String(r.result).split(',')[1] || '')
+  r.onerror = () => reject(r.error)
+  r.readAsDataURL(blob)
+})
+
+$('addForm').onsubmit = async e => {
+  e.preventDefault()
+  const name = $('newName').value.trim()
+  if (!name) return
+  const submit = e.currentTarget.querySelector('button')
+  submit.disabled = true
+  try {
+    const made = await call('', { method: 'POST', body: JSON.stringify({ name }) })
+    $('newName').value = ''; $('search').value = ''; $('propertyFilter').value = ''
+    $('addDialog').close()
+    await loadAccounts(); await open(made.number)
+    $('list').querySelector('.on')?.scrollIntoView({ block: 'nearest' })
+  } catch (err) {
+    if ($('addDialog').open) { $('addError').textContent = err.message; $('addError').hidden = false }
+    else showError(err.message)
+  } finally { submit.disabled = false }
+}
+
+$('bar').onsubmit = e => {
+  e.preventDefault()
+  const text = $('text').value.trim()
+  if (!text || busy) return
+  $('text').value = ''
+  send({ kind: 'text', text })
+}
+
+async function sendFile(kind, file, name, text = '') {
+  if (file.size > 20 * 1024 * 1024) { showError('Telegram bots accept files up to 20 MB.'); return }
+  const owner = chosen
+  try {
+    const file_base64 = await asBase64(file)
+    if (owner !== chosen || busy) return
+    if (text && text === $('text').value.trim()) $('text').value = ''
+    send({ kind, text, file_base64, file_name: name })
+  } catch { showError('The file could not be read. Choose another file.') }
+}
+
+for (const input of document.querySelectorAll('input[type=file]')) {
+  input.onchange = () => {
+    const file = input.files[0]; input.value = ''
+    if (file) sendFile(input.dataset.kind, file, file.name, $('text').value.trim())
+  }
+}
+
+function recording(active) {
+  const btn = $('recBtn')
+  btn.classList.toggle('rec', active)
+  btn.title = active ? 'Stop and send recording' : 'Record a voice note'
+  btn.setAttribute('aria-label', btn.title)
+  for (const el of document.querySelectorAll('#propertyFilter, #back, #addBtn, #removeBtn, #sendBtn, .chips button, .attachments input, #phoneForm button[type=submit]')) {
+    el.disabled = active
+  }
+}
+$('recBtn').onclick = async () => {
+  if (recorder) { recorder.stop(); return }
+  let stream
+  const owner = chosen
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (owner !== chosen || recorder || busy) { stream.getTracks().forEach(t => t.stop()); return }
+    const parts = []
+    recorder = new MediaRecorder(stream)
+    recorder.ondataavailable = e => parts.push(e.data)
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop())
+      const type = recorder.mimeType || 'audio/webm'
+      recorder = null; recording(false)
+      sendFile('voice', new Blob(parts, { type }), 'voice.webm')
+    }
+    recorder.start()
+    recording(true)
+    showError('')
+  } catch {
+    stream?.getTracks().forEach(t => t.stop())
+    recorder = null; recording(false)
+    showError('Allow microphone access in the browser or use the music button to send an audio file.')
+  }
+}
+
+$('phoneForm').onsubmit = e => {
+  e.preventDefault()
+  const phone = $('phone').value.trim()
+  if (!phone) return
+  $('phoneForm').hidden = true
+  send({ kind: 'contact', phone })
+}
+$('phoneCancel').onclick = () => { $('phoneForm').hidden = true }
+
+$('clearBtn').onclick = async () => {
+  const number = chosen
+  try {
+    await call(`/${number}/messages`, { method: 'DELETE' })
+    if (number !== chosen) return
+    historyVersion++; lines = []; $('phoneForm').hidden = true
+    showError(''); drawChat()
+  } catch (e) { showError(e.message) }
+}
+$('removeBtn').onclick = async () => {
+  const a = accounts.find(x => x.number === chosen)
+  if (!a || !confirm(`Remove "${a.name}" from Fake Telegram? Its resident record, tickets and bookings stay (move it out on the staff website's Residents page).`)) return
+  try {
+    await call(`/${a.number}`, { method: 'DELETE' })
+    if (chosen === a.number) { historyVersion++; chosen = null; lines = [] }
+    showError(''); await loadAccounts()
+  } catch (e) { showError(e.message) }
+}
+
+SAMPLES.forEach((s, i) => {
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = s
+  if (i > 3) b.className = 'extra'
+  else if (i > 1) b.className = 'compact-hide'
+  b.onclick = () => { expandSamples(false); send({ kind: 'text', text: s }) }
+  $('chips').append(b)
+})
+
+loadAccounts().then(openFirstMatch).catch(e => showError(e.message))
+setInterval(() => { if (!busy) loadChat().catch(() => {}) }, 3000) // staff replies and booking decisions arrive later
+setInterval(() => { if (!busy && !document.hidden) loadAccounts().catch(() => {}) }, 8000) // unread badges of the other chats
+</script>
+</body>
+</html>

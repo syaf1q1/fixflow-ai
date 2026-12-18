@@ -22,6 +22,7 @@ interface HistoryRow {
 }
 interface History { unit: string, block: string, tickets: HistoryRow[] }
 
+const { areaLabel } = usePropertyAreas()
 const api = useApi()
 const route = useRoute()
 const unit = ref(String(route.query.unit ?? ''))
@@ -64,7 +65,7 @@ onMounted(() => { if (unit.value) search() })
 
     <div v-if="history" class="paper">
       <div class="paper-head">
-        <h2>{{ history.unit }} · Block {{ history.block }} · {{ history.tickets.length }} ticket{{ history.tickets.length === 1 ? '' : 's' }}</h2>
+        <h2>{{ history.unit }} · {{ areaLabel }} {{ history.block }} · {{ history.tickets.length }} ticket{{ history.tickets.length === 1 ? '' : 's' }}</h2>
         <span v-if="repeats" class="chip u-emergency"><FlowIcon name="history" />{{ repeats }} repeated problem tickets – check the cause</span>
       </div>
       <p v-if="!history.tickets.length" class="hint empty">No tickets from this unit yet.</p>
@@ -102,5 +103,5 @@ onMounted(() => { if (unit.value) search() })
 .units { display: grid; gap: var(--gap); }
 .filters input { flex: 1 1 220px; max-width: 320px; }
 tr.repeated td:first-child { box-shadow: inset 3px 0 0 var(--red); }
-.small { font-size: 11.5px; padding: 2px 6px; margin-left: 6px; }
+.small { font-size: 14px; padding: 2px 6px; margin-left: 6px; }
 </style>

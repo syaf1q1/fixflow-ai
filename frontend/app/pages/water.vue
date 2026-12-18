@@ -70,7 +70,7 @@ const total = computed(() => readings.value.reduce((sum, r) => sum + Number(r.am
     <div class="page-head">
       <div>
         <h1>Water bills</h1>
-        <p class="hint">From meter readings. FixFlow calculates the use and the charge; staff check each draft before it is issued.</p>
+        <p class="hint">From meter readings. HuniOne calculates the use and the charge; staff check each draft before it is issued.</p>
       </div>
       <label class="field">Month <input v-model="period" type="month" aria-label="Month"></label>
     </div>
@@ -132,7 +132,7 @@ const total = computed(() => readings.value.reduce((sum, r) => sum + Number(r.am
 .water { display: grid; gap: var(--gap); }
 .rules { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
-.field { display: grid; gap: 4px; font-size: 13px; }
+.field { display: grid; gap: 4px; font-size: 14px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: end; }
 tr.flagged td:first-child { box-shadow: inset 3px 0 0 #d97706; }
 .correct { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }

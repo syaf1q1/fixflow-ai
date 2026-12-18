@@ -21,6 +21,7 @@ from pathlib import Path
 
 from sqlalchemy import Connection, text
 
+from app.catalogue import add_template_facilities
 from app.db import get_engine
 from app.demo_emails import demo_inbox, inbox_address, plan, switch
 from app.security.codes import hash_code, new_code
@@ -32,7 +33,8 @@ BLOCKS = ("A", "B")
 FLOORS = range(1, 21)
 UNITS_PER_FLOOR = 5
 CODE_DAYS = 30
-STAFF_ACCOUNTS = (("admin@fixflow.test", "admin"), ("staff@fixflow.test", "staff"))
+# FR-45: manager = the management company (every property); admin = Residensi's JMB admin; staff = Residensi staff
+STAFF_ACCOUNTS = (("manager@fixflow.test", "manager"), ("admin@fixflow.test", "admin"), ("staff@fixflow.test", "staff"))
 
 
 def seed_units(conn: Connection) -> int:
@@ -43,7 +45,9 @@ def seed_units(conn: Connection) -> int:
         for unit in range(1, UNITS_PER_FLOOR + 1)
     ]
     conn.execute(
-        text("INSERT INTO units (unit_no, block) VALUES (:unit_no, :block) ON CONFLICT (unit_no) DO NOTHING"), rows
+        # FR-44: the mock units belong to the first property, Residensi (a unit number is unique per property)
+        text("INSERT INTO units (property_id, unit_no, block) VALUES (1, :unit_no, :block) "
+             "ON CONFLICT (property_id, unit_no) DO NOTHING"), rows
     )
     return conn.execute(text("SELECT count(*) FROM units")).scalar_one()
 
@@ -120,10 +124,14 @@ def seed_accounts(conn: Connection, companies: list[dict[str, str]], password: s
                 "INSERT INTO staff_users (email, password_hash, role, company_id, email_verified) "
                 "VALUES (:e, :p, :r, :c, true) "
                 "ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role, "
-                "company_id = EXCLUDED.company_id, email_verified = true, failed_logins = 0, locked_until = NULL"
+                "company_id = EXCLUDED.company_id, email_verified = true, failed_logins = 0, locked_until = NULL, "
+                "deactivated_at = NULL"
             ),
             {"e": email, "p": hash_password(password), "r": role, "c": company_id},
         )
+        if role in ("staff", "admin"):  # FR-44/45: the test JMB admin and staff work on Residensi
+            conn.execute(text("INSERT INTO property_access (staff_id, property_id) "
+                              "SELECT id, 1 FROM staff_users WHERE email = :e ON CONFLICT DO NOTHING"), {"e": email})
     return len(accounts)
 
 
@@ -136,10 +144,18 @@ def main() -> None:
         units = seed_units(conn)
         codes = seed_codes(conn)
         companies = seed_companies(conn)
+        # FR-45: the panel companies are contracted for Residensi; the landed estates use all but the lift company.
+        conn.execute(text("INSERT INTO company_properties (company_id, property_id) SELECT c.id, p.id "
+                          "FROM contractor_companies c CROSS JOIN properties p "
+                          "WHERE p.id = 1 OR (p.kind IN ('semi_d', 'terrace') AND c.trade <> 'lift') ON CONFLICT DO NOTHING"))
         accounts = seed_accounts(conn, companies, password)
+        # FR-46: each property gets the standard facilities of its type (recommended ones bookable)
+        facilities = sum(add_template_facilities(conn, pid) for pid in conn.execute(
+            text("SELECT id FROM properties WHERE archived_at IS NULL ORDER BY id")).scalars())
     print(f"Units: {units}")
     print(f"New registration codes: {codes}" + (f" (written to {CODES_FILE})" if codes else ""))
     print(f"Contractor panel companies: {len(companies)}")
+    print(f"Standard facilities added: {facilities}")
     where = " in DEMO_INBOX" if demo_inbox() else ""
     print(f"Test accounts{where} (verified, password = SEED_DEMO_PASSWORD): {accounts}")
 

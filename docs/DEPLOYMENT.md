@@ -1,6 +1,6 @@
-# Deployment – FixFlow AI
+# Deployment – HuniOne
 
-FixFlow was built and tested on a laptop. These are the steps to run it online on one Linux server with Docker.
+HuniOne was built and tested on a laptop. These are the steps to run it online on one Linux server with Docker.
 To run it on a laptop, see the README.
 
 ## 1. Requirements
@@ -16,6 +16,7 @@ To run it on a laptop, see the README.
    - `WEB_BASE_URL=https://<your website address>` (used for CORS and the email links)
    - new long random values for `JWT_SECRET`, `TELEGRAM_WEBHOOK_SECRET` and `POSTGRES_PASSWORD` (not the laptop ones)
    - real email: the `SMTP_*` lines
+   - `FAKE_TELEGRAM=off` (the Fake Telegram testing site must never run on a real server)
    - in `docker-compose.yml`, `NUXT_PUBLIC_API_BASE` must be the public HTTPS address of the backend
 2. `mkdir -p uploads && sudo chown 1000 uploads` (photos are kept in this folder; the backend runs as user 1000),
    then `docker compose up -d --build`. Use `--build` again after every code update, or the old code keeps running.

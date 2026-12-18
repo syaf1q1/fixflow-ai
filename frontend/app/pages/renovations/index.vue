@@ -43,6 +43,7 @@ const FILTERS = [
   { value: 'rejected', label: 'Rejected' },
 ]
 
+const { areaLabel } = usePropertyAreas()
 const api = useApi()
 const apps = ref<Application[]>([])
 // Server-side pages (backend/app/paging.py). A new filter or search starts again at page 1.
@@ -183,7 +184,7 @@ onMounted(load)
         <div>
           <p class="complaint-text">{{ app.work }}</p>
           <dl class="facts">
-            <dt>Unit</dt><dd>{{ app.unit }} (Block {{ app.block }})</dd>
+            <dt>Unit</dt><dd>{{ app.unit }} ({{ areaLabel }} {{ app.block }})</dd>
             <dt>Contractor</dt><dd>{{ app.contractor }} (owner's own, no login)</dd>
             <dt>Dates</dt><dd>{{ date(app.start_date) }} to {{ date(app.end_date) }} ({{ app.days }} days)</dd>
             <dt>Workers</dt><dd>{{ app.workers }}</dd>

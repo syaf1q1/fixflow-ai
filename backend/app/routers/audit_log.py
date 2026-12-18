@@ -17,15 +17,15 @@ from app.deps import CurrentUser, require_roles
 admin_only = require_roles("admin")
 router = APIRouter(prefix="/audit", tags=["audit"], dependencies=[Depends(admin_only)])
 
-ActorType = Literal["resident", "staff", "contractor", "admin", "system"]
+ActorType = Literal["resident", "staff", "contractor", "admin", "manager", "system"]
 
 _SQL = """
 SELECT a.id, a.created_at, a.actor_type, a.action, a.target,
        CASE WHEN a.actor_type = 'resident' THEN 'Resident ' || COALESCE(u.unit_no, '(unknown)')
-            WHEN a.actor_type IN ('staff', 'contractor', 'admin') THEN COALESCE(s.email, 'deleted account')
+            WHEN a.actor_type IN ('staff', 'contractor', 'admin', 'manager') THEN COALESCE(s.email, 'deleted account')
             ELSE 'System' END AS actor, count(*) OVER () AS total_count
 FROM audit_log a
-LEFT JOIN staff_users s ON a.actor_type IN ('staff', 'contractor', 'admin') AND s.id = a.actor_id
+LEFT JOIN staff_users s ON a.actor_type IN ('staff', 'contractor', 'admin', 'manager') AND s.id = a.actor_id
 LEFT JOIN residents r ON a.actor_type = 'resident' AND r.id = a.actor_id
 LEFT JOIN units u ON u.id = r.unit_id
 WHERE {where}

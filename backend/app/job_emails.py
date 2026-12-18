@@ -11,7 +11,7 @@ To the staff member who assigned the job:
 - job overdue         the same reminder, with a link to the ticket
 
 Only what is needed to plan the work: never the resident's name, phone, Telegram id or message, and no job note
-(email leaves FixFlow, so those details stay behind the login). The contractor's own note goes only to the office.
+(email leaves HuniOne, so those details stay behind the login). The contractor's own note goes only to the office.
 """
 
 import logging
@@ -44,7 +44,7 @@ def contractor_addresses(conn: Connection, company_id: int) -> list[str]:
 def staff_address(conn: Connection, user_id: int) -> str | None:
     """The email of the staff member (or admin) who assigned a job, if it is verified and mail can reach it."""
     email = conn.execute(
-        text("SELECT email FROM staff_users WHERE id = :u AND role IN ('staff', 'admin') AND email_verified"),
+        text("SELECT email FROM staff_users WHERE id = :u AND role IN ('staff', 'admin', 'manager') AND email_verified"),
         {"u": user_id},
     ).scalar()
     return email if email and can_deliver(email) else None
@@ -81,7 +81,7 @@ def send_new_job_email(to: str, ticket: str, job_type: str, urgency: str, where:
         tone=urgency,
         after=["Log in to see the job note and update it. For an emergency the office will also phone you."],
     )
-    send_email(to, f"FixFlow AI: new job {ticket} ({urgency})", text, html)
+    send_email(to, f"HuniOne: new job {ticket} ({urgency})", text, html)
 
 
 def send_job_overdue_email(to: str, ticket: str, job_type: str, urgency: str, where: str, due: str,
@@ -96,7 +96,7 @@ def send_job_overdue_email(to: str, ticket: str, job_type: str, urgency: str, wh
         after = ["Please update the job, or phone the management office if you are delayed."]
     text, html = layout(f"Job {ticket} is overdue", lines, _job_rows(ticket, job_type, urgency, where, due),
                         button, tone="overdue", after=after)
-    send_email(to, f"FixFlow AI: job {ticket} is overdue", text, html)
+    send_email(to, f"HuniOne: job {ticket} is overdue", text, html)
 
 
 def send_job_closed_email(to: str, ticket: str, finished: bool) -> None:
@@ -104,12 +104,12 @@ def send_job_closed_email(to: str, ticket: str, finished: bool) -> None:
     if finished:
         title, tone = f"Job {ticket} checked and closed", "closed"
         lines = ["The management office has checked the work and closed the ticket. Thank you."]
-        subject = f"FixFlow AI: job {ticket} closed - thank you"
+        subject = f"HuniOne: job {ticket} closed - thank you"
     else:
         title, tone = f"Job {ticket} cancelled", "cancelled"
         lines = ["The management office has closed this ticket, so the job is no longer needed.",
                  "Please do not go to site for it. Phone the office if you were already on the way."]
-        subject = f"FixFlow AI: job {ticket} cancelled"
+        subject = f"HuniOne: job {ticket} cancelled"
     text, html = layout(title, lines, [("Job", ticket)], ("Open my jobs", _jobs_page()), tone=tone)
     send_email(to, subject, text, html)
 
@@ -122,4 +122,4 @@ def send_job_step_email(to: str, ticket: str, company: str, step: str, note: str
         rows.append(("Contractor's note", note))
     text, html = layout(f"{company} {word} job {ticket}", [f"{company} {sentence}"], rows,
                         ("Open the ticket", link), tone="done" if step == "done" else None)
-    send_email(to, f"FixFlow AI: {ticket} {word} by {company}", text, html)
+    send_email(to, f"HuniOne: {ticket} {word} by {company}", text, html)

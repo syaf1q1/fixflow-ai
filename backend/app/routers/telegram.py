@@ -33,7 +33,7 @@ async def webhook(
 
     update = await request.json()
 
-    # Used when FixFlow runs online. On the laptop, app/bot/polling.py calls handle_update instead.
+    # Used when HuniOne runs online. On the laptop, app/bot/polling.py calls handle_update instead.
     # 2. Answer Telegram at once and do the work afterwards. The AI takes about 5 seconds; if the webhook waited,
     #    Telegram would give up and send the same message again (load test, Day 6: 5.1 s -> about 0.03 s).
     background.add_task(handle_safely, update)

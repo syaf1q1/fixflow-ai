@@ -5,21 +5,25 @@ house rule, or a reply that staff approved (docs/WORKFLOWS.md, section 2).
 """
 
 import asyncio
+import time as clock
 import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import Connection, text
 
+from app import holidays, notifications
+from app.ai import booking_agent, translate, voice
 from app.ai.rules import find_emergencies
-from app import bookings
+from app import booking_sync, bookings, resident_info, residents
 from app.ai.workflow import process_complaint
 from app.audit import audit
-from app.bot.telegram_api import FileTooLarge, download_file, send_message, send_typing
+from app.bot import words
+from app.bot.telegram_api import FileTooLarge, download_file, send_keyboard, send_message, send_typing
 from app.config import load_settings
 from app.db import get_engine
 from app.feedback import parse_feedback, record_feedback
-from app.photos import delete_photo, image_type, save_photo
+from app.photos import delete_photo, image_type, save_media, save_photo
 from app.ratelimit import check_message, codes_blocked, record_wrong_code
 from app.renovation import check_renovation
 from app.security.codes import code_matches
@@ -30,8 +34,30 @@ GUARDHOUSE_PHONE = "03-0000 0000"
 
 MESSAGES = {
     "welcome": (
-        "Selamat datang ke FixFlow. Sila hantar nombor unit dan kod pendaftaran anda, contoh: A-12-03 K7QM-3XPA\n"
-        "Welcome to FixFlow. Please send your unit number and registration code, e.g. A-12-03 K7QM-3XPA"
+        "Selamat datang ke HuniOne. Tekan butang \"Share my phone number\" di bawah untuk mendaftar (selepas anda "
+        "mengesahkan e-mel dari pejabat pengurusan). Ada kod pendaftaran? Hantar unit dan kod, contoh: A-12-03 K7QM-3XPA\n"
+        "Welcome to HuniOne. Press \"Share my phone number\" below to register (after confirming the email from the "
+        "management office). Have a registration code? Send your unit and code, e.g. A-12-03 K7QM-3XPA"
+    ),
+    "phone_linked": (
+        "Terima kasih, {name}. Anda kini berdaftar untuk unit {unit}, {property}. Taip aduan atau soalan anda bila-bila "
+        "masa; /help untuk semua pilihan.\n"
+        "Thank you, {name}. You are now registered for unit {unit}, {property}. Type your complaint or question any "
+        "time; /help for everything you can do."
+    ),
+    "phone_not_confirmed": (
+        "Nombor anda ada dalam senarai, tetapi e-mel belum disahkan. Buka pautan dalam e-mel dari pejabat pengurusan, "
+        "kemudian tekan butang sekali lagi.\n"
+        "Your number is on the list, but the email is not confirmed yet. Open the link in the email from the management "
+        "office, then press the button again."
+    ),
+    "phone_unknown": (
+        "Nombor telefon ini tidak didaftarkan oleh pejabat pengurusan. Minta mereka menambah anda (nama, e-mel, telefon, "
+        "unit).\n"
+        "This phone number was not registered by the management office. Ask them to add you (name, email, phone, unit)."
+    ),
+    "phone_not_yours": (
+        "Sila kongsi nombor telefon anda sendiri dengan butang di bawah.\nPlease share your own number with the button below."
     ),
     "registered": (
         "Pendaftaran berjaya untuk unit {unit}. Taip aduan anda bila-bila masa.\n"
@@ -41,9 +67,19 @@ MESSAGES = {
         "Nombor unit atau kod tidak betul, atau kod sudah digunakan. Semak slip dari pejabat pengurusan.\n"
         "The unit number or code is wrong, or the code was already used. Check the slip from the management office."
     ),
+    "share_phone": (
+        "Tekan butang \"Share my phone number\" di bawah untuk menyambung profil anda (nama dan emel dari pejabat). "
+        "Selepas itu tempahan anda masuk ke Google Calendar dan emel anda.\n"
+        "Press \"Share my phone number\" below to link your profile (the name and email the office has). Your bookings "
+        "then go to your Google Calendar and email."),
+    "phone_already_linked": (
+        "Nombor telefon anda sudah disambung ({name}, {unit}).\n"
+        "Your phone number is already linked ({name}, {unit})."),
     "already_registered": (
-        "Anda sudah berdaftar untuk unit {unit}. Taip aduan anda, atau /status untuk tiket anda.\n"
-        "You are already registered for unit {unit}. Type your complaint, or /status for your tickets."
+        "Anda sudah berdaftar untuk unit {unit}. Taip atau hantar nota suara: aduan anda, \"aduan saya\", "
+        "\"tempah BBQ Sabtu malam 15 orang\", \"berapa yuran saya\". Taip \"help\" untuk semua pilihan.\n"
+        "You are already registered for unit {unit}. Type or send a voice note: your complaint, \"my tickets\", "
+        "\"book BBQ this Saturday evening for 15\", \"how much do I owe\". Type \"help\" for everything."
     ),
     "not_registered": (
         "Anda belum berdaftar. Hantar nombor unit dan kod anda, contoh: A-12-03 K7QM-3XPA\n"
@@ -177,14 +213,37 @@ MESSAGES = {
         "{ticket} is already with the office staff. Type /status to see its progress."
     ),
     "help": (
-        "Taip aduan anda dalam satu mesej. Arahan: /status (tiket anda), /staff FF-000123, /renovate, "
-        "/book (tempah kemudahan), /bookings\n"
-        "Type your complaint in one message. Commands: /status (your tickets), /staff FF-000123, /renovate, "
-        "/book (book a facility), /bookings"
+        "Tulis biasa atau hantar nota suara 🎤 – tak perlu arahan:\n"
+        "• Aduan: \"Paip bocor di dapur A-12-03\" (boleh dengan gambar)\n"
+        "• \"Aduan saya\" – status tiket anda\n"
+        "• \"Tempah BBQ Sabtu malam 15 orang\" · \"Tempahan saya\" · \"Batal BK-000012\"\n"
+        "• \"Berapa yuran saya\" · \"Nombor pengawal\" · \"Pengumuman\"\n"
+        "• \"Nak cakap dengan staf FF-000123\" · \"Ubahsuai\" (permohonan ubah suai)\n"
+        "• \"Sambung nombor telefon\" – tempahan ke Google Calendar dan emel anda\n\n"
+        "Just write normally or send a voice note 🎤 – no commands needed:\n"
+        "• A complaint: \"Pipe leaking in the kitchen\" (a photo helps)\n"
+        "• \"My tickets\" – the status of your complaints\n"
+        "• \"Book BBQ this Saturday evening for 15\" · \"My bookings\" · \"Cancel BK-000012\"\n"
+        "• \"How much do I owe\" · \"Guardhouse number\" · \"Announcements\"\n"
+        "• \"I want to talk to staff about FF-000123\" · \"Renovation\" (apply for a renovation)\n"
+        "• \"Link my phone\" – bookings to your Google Calendar and email\n"
+        "(The /commands still work: /status /book /bookings /fees /contact /announcements /renovate)"
+    ),
+    "voice_heard": "🎤 Saya dengar / I heard: \u201c{words}\u201d",
+    "voice_too_long": ("Nota suara atau video terlalu panjang (maksimum 2 minit, 20 MB). Sila hantar yang lebih "
+                       "pendek atau taip.\n"
+                       "The voice note or video is too long (2 minutes and 20 MB at most). Please send a shorter one or type."),
+    "video_received": "🎥 Video diterima – sedang mendengar… / Video received – listening…",
+    "voice_failed": ("Maaf, saya tidak dapat mendengar nota suara atau video itu. Sila cuba lagi atau taip mesej anda.\n"
+                     "Sorry, I could not make out that voice note or video. Please try again or type your message."),
+    "agent_stopped": "Perbualan tempahan ditutup / Booking chat closed.",
+    "agent_down": (
+        "Pembantu tempahan tidak tersedia sekarang. Guna: /book <kod> DD/MM/YYYY HH:MM (taip /book untuk senarai).\n"
+        "The booking assistant is not available now. Use: /book <code> DD/MM/YYYY HH:MM (type /book for the list)."
     ),
     "text_only": (
-        "Sila taip aduan anda sebagai teks, atau hantar gambar dengan keterangan.\n"
-        "Please type your complaint as text, or send a photo with a caption."
+        "Sila taip atau hantar nota suara, atau hantar gambar dengan keterangan.\n"
+        "Please type or send a voice note, or send a photo with a caption."
     ),
     "photo_added": (
         "Gambar ditambah pada {ticket}.\n"
@@ -251,6 +310,7 @@ MALAYSIA_TIME = timezone(timedelta(hours=8))  # the database stores UTC; residen
 UTC_TIME = timezone.utc
 
 # /staff FF-000123  (also "/staff ff123")
+_RECEIPT = re.compile(r"^\s*BK-?0*(\d{1,9})\s*$", re.IGNORECASE)  # FR-48: payment receipt for a booking
 _STAFF = re.compile(r"^/staff(?:@\w+)?\s+FF-?0*(\d{1,9})\s*$", re.IGNORECASE)
 
 # Renovation form: label words in Malay or English -> field name
@@ -304,20 +364,19 @@ def find_resident(conn: Connection, telegram_user_id: int) -> dict[str, Any] | N
 
 def register(conn: Connection, telegram_user_id: int, chat_id: int, unit_no: str, code: str) -> bool:
     """FR-01: the code must belong to this unit, be unused and not expired. It works once only."""
-    unit_id = conn.execute(text("SELECT id FROM units WHERE unit_no = :u"), {"u": unit_no}).scalar()
-    codes = []
-    if unit_id is not None:
-        codes = conn.execute(
-            text(
-                "SELECT id, code_hash FROM registration_codes "
-                "WHERE unit_id = :u AND used_at IS NULL AND expires_at > now() FOR UPDATE"
-            ),
-            {"u": unit_id},
-        ).all()
+    # FR-44: two properties may both have this unit number; the one-time code shows which unit it is.
+    codes = conn.execute(
+        text(
+            "SELECT c.id, c.code_hash, c.unit_id FROM registration_codes c JOIN units u ON u.id = c.unit_id "
+            "WHERE u.unit_no = :u AND c.used_at IS NULL AND c.expires_at > now() FOR UPDATE OF c"
+        ),
+        {"u": unit_no},
+    ).all()
     match = next((row for row in codes if code_matches(code, row.code_hash)), None)
     if match is None:
         audit(conn, "resident", None, "register_failed", f"unit:{unit_no}")
         return False
+    unit_id = match.unit_id
     conn.execute(text("UPDATE registration_codes SET used_at = now() WHERE id = :id"), {"id": match.id})
     resident_id = conn.execute(
         text(
@@ -440,17 +499,20 @@ def apply_renovation(conn: Connection, resident: dict[str, Any], message_text: s
          "n": workers, "s": start, "e": end},
     ).scalar_one()
     audit(conn, "resident", resident["id"], "apply_renovation", f"renovation:{application_id}")
-    # TODO (Day 3): the AI writes a short summary for staff (ai_summary).
+    # The AI summary for staff is made when staff open the application (app/ai/renovation_summary.py).
     return MESSAGES["renovate_received"].format(
         number=renovation_no(application_id), start=f"{start:%d/%m/%Y}", end=f"{end:%d/%m/%Y}"
     )
 
 
-def save_complaint(conn: Connection, resident_id: int, complaint_text: str, photo_name: str | None = None) -> int:
-    """FR-02: one message = one ticket. The AI workflow (Day 3) will sort it; for now it waits as "new"."""
+def save_complaint(conn: Connection, resident_id: int, complaint_text: str, photo_name: str | None = None,
+                   kind: str = "text", media_name: str | None = None) -> int:
+    """FR-02: one message = one ticket. The AI workflow (Day 3) will sort it; for now it waits as "new".
+    kind: text, voice or video (FR-50/52: spoken words written down)."""
     complaint_id = conn.execute(
-        text("INSERT INTO complaints (resident_id, text, photo_path) VALUES (:r, :t, :p) RETURNING id"),
-        {"r": resident_id, "t": complaint_text, "p": photo_name},
+        text("INSERT INTO complaints (resident_id, text, photo_path, input_kind, media_path) "
+             "VALUES (:r, :t, :p, :k, :m) RETURNING id"),
+        {"r": resident_id, "t": complaint_text, "p": photo_name, "k": kind, "m": media_name},
     ).scalar_one()
     conn.execute(
         text(
@@ -465,7 +527,15 @@ def save_complaint(conn: Connection, resident_id: int, complaint_text: str, phot
 
 def attach_photo(conn: Connection, resident: dict[str, Any], photo_name: str, caption: str,
                  new_complaints: list[int] | None = None) -> tuple[str, bool]:
-    """FR-03. Returns (reply, photo_used). With a caption: a new complaint. Without: added to the latest one."""
+    """FR-03. Returns (reply, photo_used). With a caption: a new complaint. Without: added to the latest one.
+    FR-48: a caption that is only a booking number (BK-000123) makes the photo that booking's payment receipt."""
+    receipt = _RECEIPT.match(caption)
+    if receipt:
+        booking_id = int(receipt.group(1))
+        reply = bookings.attach_receipt(conn, resident, booking_id, photo_name)
+        if reply is None:
+            return bookings.MESSAGES["not_yours"].format(ref=bookings.ref(booking_id)), False
+        return reply, reply == bookings.MESSAGES["receipt"].format(ref=bookings.ref(booking_id))
     if caption:
         limit = load_settings().max_complaint_chars
         if len(caption) > limit:
@@ -522,7 +592,9 @@ def status_text(conn: Connection, resident: dict[str, Any]) -> str:
 
 
 def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_text: str,
-              new_complaints: list[int] | None = None) -> str:
+              new_complaints: list[int] | None = None, agent_requests: list[str] | None = None,
+              english: str | None = None, kind: str = "text", buttons: list[bool] | None = None,
+              media: str | None = None) -> str:
     """Decides the reply. Works only with the database, so it can be tested without Telegram.
 
     When a complaint is saved, its id is added to `new_complaints`, so the caller can run the AI workflow
@@ -530,10 +602,37 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
     """
     resident = find_resident(conn, telegram_user_id)
 
+    understood = english or message_text  # FR-51: a Mandarin or Tamil message is read in its English translation
+    if resident is not None and message_text:
+        conn.execute(text("UPDATE residents SET language = :l WHERE id = :r"),
+                     {"l": translate.script_language(message_text), "r": resident["id"]})
+    command = words.to_command(understood)  # FR-50: "my tickets", "berapa yuran saya", "cancel BK-000012" ...
+    if command == "/help" and resident is None:
+        command = "/start"  # "hi" from someone new: the welcome with the "Share my phone number" button
+    if command and resident is not None and command != "/stop" and agent_requests is not None \
+            and booking_agent.load_session(telegram_user_id) is not None:
+        command = None  # in the middle of a booking chat the assistant reads the words itself
+    if command:
+        message_text = command
+
     if message_text.startswith("/start"):
         if resident:
-            return MESSAGES["already_registered"].format(unit=resident["unit_no"])
+            reply = MESSAGES["already_registered"].format(unit=resident["unit_no"])
+            if linked_profile(conn, resident["id"]) is None and buttons is not None:  # FR-47: offer the phone link
+                buttons.append(True)
+                return reply + "\n\n" + MESSAGES["share_phone"]
+            return reply
         return MESSAGES["welcome"]
+
+    if message_text.startswith("/phone"):
+        if resident is None:
+            return MESSAGES["welcome"]
+        profile = linked_profile(conn, resident["id"])
+        if profile is not None:
+            return MESSAGES["phone_already_linked"].format(name=profile.full_name, unit=resident["unit_no"])
+        if buttons is not None:
+            buttons.append(True)
+        return MESSAGES["share_phone"]
 
     if resident is None:
         parsed = parse_registration(message_text)
@@ -553,17 +652,42 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
         return send_to_staff(conn, resident, message_text)
     if message_text.startswith("/bookings"):  # FR-42: facility bookings (app/bookings.py)
         return bookings.my_bookings(conn, resident)
+    if message_text.startswith("/stop"):  # FR-48: close the booking assistant's conversation
+        booking_agent.end_session(telegram_user_id)
+        return MESSAGES["agent_stopped"]
+    if message_text.startswith("/fees"):  # FR-49
+        return resident_info.fees_text(conn, resident)
+    if message_text.startswith("/announcements"):
+        return resident_info.announcements_text(conn, resident)
+    if message_text.startswith("/contact"):
+        return resident_info.contact_text(conn, resident)
     if message_text.startswith("/book"):
+        refused = resident_info.refuse_if_off(conn, resident, "facilities_booking")
+        if refused:
+            return refused
+        if agent_requests is not None and bookings.is_free_text(message_text):  # FR-48: plain words -> the assistant
+            agent_requests.append(message_text.split(None, 1)[1])
+            return ""
         return bookings.handle_book(conn, resident, message_text, parse_date)
     if message_text.startswith("/cancel"):
         return bookings.cancel(conn, resident, message_text)
     form = renovation_form(message_text)
     if form is not None:
-        return apply_renovation(conn, resident, form)
+        return resident_info.refuse_if_off(conn, resident, "renovation") or apply_renovation(conn, resident, form)
     if message_text.startswith("/"):
         return MESSAGES["help"]
     if not message_text:
         return MESSAGES["text_only"]  # sticker, voice note, location...
+    if agent_requests is not None and booking_agent.load_session(telegram_user_id) is not None:
+        agent_requests.append(message_text)  # FR-48: an answer to the booking assistant ("the 8 pm one")
+        return ""
+    if (agent_requests is not None and bookings.looks_like_booking(understood)
+            and not find_emergencies(message_text) and not find_emergencies(understood)):  # FR-48: "Book bbq this Saturday" without /book
+        refused = resident_info.refuse_if_off(conn, resident, "facilities_booking")
+        if refused:
+            return refused
+        agent_requests.append(message_text)
+        return ""
     answer = parse_feedback(message_text)  # FR-33: "1" / "2" after a ticket was closed
     if answer is not None:
         result = record_feedback(conn, resident["id"], *answer)
@@ -575,22 +699,22 @@ def reply_for(conn: Connection, telegram_user_id: int, chat_id: int, message_tex
     if len(message_text) > limit:
         return MESSAGES["too_long"].format(limit=limit)
 
-    complaint_id = save_complaint(conn, resident["id"], message_text)
+    complaint_id = save_complaint(conn, resident["id"], message_text, kind=kind, media_name=media)
     if new_complaints is not None:
         new_complaints.append(complaint_id)
     return MESSAGES["received"].format(ticket=ticket_no(complaint_id))
 
 
-def reply_after_ai(state: dict[str, Any], ticket: str) -> str:
+def reply_after_ai(state: dict[str, Any], ticket: str, phone: str = GUARDHOUSE_PHONE) -> str:
     """The message for the resident once the workflow has decided (docs/WORKFLOWS.md, section 2)."""
     if state.get("status") == "linked":  # FR-30: the same problem as an open ticket
         joined = MESSAGES["linked"].format(ticket=ticket, main=ticket_no(state["same_as"]))
         if state.get("urgency") == "emergency":
-            return MESSAGES["emergency"].format(ticket=ticket_no(state["same_as"]), phone=GUARDHOUSE_PHONE) + \
+            return MESSAGES["emergency"].format(ticket=ticket_no(state["same_as"]), phone=phone) + \
                 "\n\n" + joined
         return joined
     if state.get("urgency") == "emergency":
-        return MESSAGES["emergency"].format(ticket=ticket, phone=GUARDHOUSE_PHONE)
+        return MESSAGES["emergency"].format(ticket=ticket, phone=phone)
     if state["status"] == "auto_replied":
         # AI wording, then the exact rule text from OUR database (not from the AI), then the way to a person.
         return (f"{state['draft_reply']}\n\n📘 {state['rule_quoted']}\n\n"
@@ -598,22 +722,59 @@ def reply_after_ai(state: dict[str, Any], ticket: str) -> str:
     return MESSAGES["received"].format(ticket=ticket)  # staff and approval: fixed text only
 
 
-async def run_ai_and_reply(chat_id: int, complaint_id: int, complaint_text: str) -> None:
-    """Runs the AI workflow for a saved complaint and sends the result. Emergencies are answered first."""
+async def in_language(reply: str, language: str | None) -> str:
+    """FR-51: the Malay/English reply, plus the same in Mandarin or Tamil for a resident who wrote in it."""
+    if not language or not reply:
+        return reply
+    return await asyncio.to_thread(translate.with_translation, reply, language)
+
+
+async def run_ai_and_reply(chat_id: int, complaint_id: int, complaint_text: str, english: str | None = None,
+                           language: str | None = None) -> None:
+    """Runs the AI workflow for a saved complaint and sends the result. Emergencies are answered first.
+    FR-51: Mandarin or Tamil is translated to English first (saved for staff); the AI and the emergency rules read the
+    English, and the resident gets the replies in their own language too."""
     ticket = ticket_no(complaint_id)
+    with get_engine().connect() as conn:  # FR-49: the guardhouse of the resident's own property
+        phone = resident_info.guardhouse_phone(conn, complaint_id)
+    language = language or translate.script_language(complaint_text)
     told_emergency = bool(find_emergencies(complaint_text))
-    if told_emergency:  # code rules: do not make someone in danger wait for the AI
-        await send_message(chat_id, MESSAGES["emergency"].format(ticket=ticket, phone=GUARDHOUSE_PHONE))
+    if told_emergency:  # code rules: do not make someone in danger wait for the AI (or the translation)
+        await send_message(chat_id, MESSAGES["emergency"].format(ticket=ticket, phone=phone))
     else:
         await send_typing(chat_id)
-    state = await asyncio.to_thread(process_complaint, complaint_id, complaint_text)
+    if language and english is None:
+        english = await asyncio.to_thread(translate.to_english, complaint_text)
+    if language:
+        with get_engine().begin() as conn:
+            conn.execute(text("UPDATE complaints SET language = :l, text_en = :e WHERE id = :c"),
+                         {"l": language, "e": english, "c": complaint_id})
+        if told_emergency:
+            translated = await asyncio.to_thread(translate.to_language,
+                                                 MESSAGES["emergency"].format(ticket=ticket, phone=phone), language)
+            if translated:
+                await send_message(chat_id, f"🌐 {translated}")
+    understood = english or complaint_text
+    if not told_emergency and english and find_emergencies(english):  # found only in the translation
+        told_emergency = True
+        await send_message(chat_id, await in_language(MESSAGES["emergency"].format(ticket=ticket, phone=phone), language))
+    state = await asyncio.to_thread(process_complaint, complaint_id, understood)
+    if state.get("urgency") == "emergency" and state.get("status") != "linked":  # FR-57: HQ and the office see it
+        kind = (state.get("complaint_type") or "other").replace("_", " ")
+        await asyncio.to_thread(notifications.add_for_ticket, complaint_id, "emergency",
+                                f"emergency {'report' if kind == 'other' else kind + ' complaint'} {ticket}")
     if told_emergency and state.get("status") == "linked":  # the emergency number was already sent
-        await send_message(chat_id, MESSAGES["linked"].format(ticket=ticket, main=ticket_no(state["same_as"])))
+        linked = MESSAGES["linked"].format(ticket=ticket, main=ticket_no(state["same_as"]))  # (no holiday note)
+        await send_message(chat_id, await in_language(linked, language))
         return
-    reply = reply_after_ai(state, ticket)
+    reply = reply_after_ai(state, ticket, phone)
     if told_emergency and state.get("urgency") == "emergency":
         return  # already sent
-    await send_message(chat_id, reply)
+    if state.get("urgency") != "emergency" and state.get("status") != "auto_replied":
+        closed = await asyncio.to_thread(holidays.note_for_complaint, complaint_id)  # FR-56: office closed today
+        if closed:
+            reply = f"{reply}\n\n{closed}"
+    await send_message(chat_id, await in_language(reply, language))
 
 
 async def handle_photo(message: dict[str, Any], telegram_user_id: int,
@@ -648,6 +809,56 @@ async def handle_photo(message: dict[str, Any], telegram_user_id: int,
     return reply
 
 
+def media_of(message: dict[str, Any]) -> tuple[dict[str, Any] | None, str, str]:
+    """(the Telegram file, "voice" or "video", a file name with the right ending) for a spoken message."""
+    for key, kind, name in (("voice", "voice", "voice.ogg"), ("audio", "voice", "audio.mp3"),
+                            ("video_note", "video", "video.mp4"), ("video", "video", "video.mp4")):
+        if message.get(key):
+            return message[key], kind, message[key].get("file_name") or name
+    return None, "text", ""
+
+
+async def handle_voice(message: dict[str, Any], telegram_user_id: int, chat_id: int,
+                       saved: list[str] | None = None) -> str | None:
+    """Downloads and writes down a voice note or a video (FR-50, FR-52). Returns the words (then handled like typed
+    text), or None after telling the resident what went wrong. The audio and video are not saved. A video's caption
+    comes first, then what was said."""
+    with get_engine().connect() as conn:
+        resident = find_resident(conn, telegram_user_id)
+    if resident is None:
+        await send_message(chat_id, MESSAGES["not_registered"])
+        return None
+    note, kind, file_name = media_of(message)
+    if note.get("duration", 0) > voice.MAX_SECONDS or note.get("file_size", 0) > voice.MAX_BYTES:
+        await send_message(chat_id, MESSAGES["voice_too_long"])
+        return None
+    if kind == "video":  # a video takes longer: say at once that it arrived
+        await send_message(chat_id, MESSAGES["video_received"])
+    await send_typing(chat_id)
+    waited = max(0.0, clock.time() - message.get("date", clock.time()))  # Telegram's side: phone upload
+    started = clock.perf_counter()
+    try:
+        audio = await download_file(note["file_id"], voice.MAX_BYTES)
+    except FileTooLarge:
+        await send_message(chat_id, MESSAGES["voice_too_long"])
+        return None
+    downloaded = clock.perf_counter()
+    heard = await asyncio.to_thread(voice.transcribe, audio, file_name)
+    print(f"{kind.capitalize()}: reached the bot {waited:.0f}s after sending; downloaded {len(audio) / 1e6:.1f} MB "
+          f"in {downloaded - started:.1f}s; cleaned and written down in {clock.perf_counter() - downloaded:.1f}s.")
+    caption = (message.get("caption") or "").strip()
+    if heard is None and not caption:
+        await send_message(chat_id, MESSAGES["voice_failed"])
+        return None
+    if heard:
+        await send_message(chat_id, MESSAGES["voice_heard"].format(words=heard))  # so the resident can check it
+    if saved is not None:  # FR-52: kept with the ticket so staff can play it (removed if no ticket is made)
+        name = save_media(audio, kind)
+        if name:
+            saved.append(name)
+    return "\n".join(part for part in (caption, heard) if part)
+
+
 async def handle_update(update: dict[str, Any]) -> None:
     message = update.get("message")
     # Only private chats with a person (the bot cannot join groups; see BotFather /setjoingroups).
@@ -665,6 +876,7 @@ async def handle_update(update: dict[str, Any]) -> None:
         return
 
     new_complaints: list[int] = []
+    agent_requests: list[str] = []
     if message.get("photo"):
         reply = await handle_photo(message, telegram_user_id, new_complaints)
         if new_complaints:  # a photo with a caption is a new complaint: let the AI sort it
@@ -676,12 +888,126 @@ async def handle_update(update: dict[str, Any]) -> None:
         await send_message(chat_id, MESSAGES["send_as_photo"])  # files are not accepted, only photos
         return
 
-    message_text = (message.get("text") or "").strip()
+    if message.get("contact"):  # FR-47: "Share my phone number" pressed
+        await handle_contact(message, telegram_user_id, chat_id)
+        return
+
+    _, kind, _ = media_of(message)
+    saved: list[str] = []  # the voice note or video file, if one was kept
+    if kind != "text":  # FR-50/52: speak (or film) instead of typing
+        message_text = await handle_voice(message, telegram_user_id, chat_id, saved)
+        if message_text is None:
+            return
+    else:
+        message_text = (message.get("text") or "").strip()
+
+    # FR-51: Mandarin or Tamil -> English first, so commands, bookings and emergencies are understood.
+    language = translate.script_language(message_text)
+    english = None
+    if language:
+        await send_typing(chat_id)
+        english = await asyncio.to_thread(translate.to_english, message_text)
 
     # Database work first, in one transaction; the Telegram call happens after it is saved.
+    buttons: list[bool] = []
     with get_engine().begin() as conn:
-        reply = reply_for(conn, telegram_user_id, chat_id, message_text, new_complaints)
+        reply = reply_for(conn, telegram_user_id, chat_id, message_text, new_complaints, agent_requests,
+                          english=english, kind=kind, buttons=buttons, media=saved[0] if saved else None)
+    if agent_requests:  # FR-48: the AI booking assistant (slow, so outside the transaction above)
+        await send_typing(chat_id)
+        reply = await asyncio.to_thread(booking_turn, telegram_user_id, agent_requests[0], language)
+        if reply is None:  # not about booking: handle the message as usual (a complaint, usually)
+            with get_engine().begin() as conn:
+                reply = reply_for(conn, telegram_user_id, chat_id, message_text, new_complaints,
+                                  english=english, kind=kind, media=saved[0] if saved else None)
+    if saved and not new_complaints:  # spoken booking, command or question: no ticket, so the file is not kept
+        delete_photo(saved[0])
     if new_complaints:  # saved and committed; now the AI decides the route and the reply
-        await run_ai_and_reply(chat_id, new_complaints[0], message_text)
+        await run_ai_and_reply(chat_id, new_complaints[0], message_text, english, language)
+    elif reply == MESSAGES["welcome"] or buttons:
+        await send_keyboard(chat_id, await in_language(reply, language), CONTACT_KEYBOARD)
     else:
-        await send_message(chat_id, reply)
+        await send_message(chat_id, await in_language(reply, language))
+    await asyncio.to_thread(sync_bookings_of, telegram_user_id)  # FR-52: Google Calendar and email, after replying
+
+
+def sync_bookings_of(telegram_user_id: int) -> None:
+    """The resident's bookings that were just confirmed or cancelled go to (or leave) Google Calendar, and the
+    confirmation email is sent. Quick when there is nothing to do; never raises."""
+    try:
+        with get_engine().connect() as conn:
+            resident = find_resident(conn, telegram_user_id)
+        if resident is not None:
+            booking_sync.sync_resident(resident["id"])
+    except Exception as error:  # noqa: BLE001 - the resident already has their reply
+        print(f"Warning: booking calendar sync failed ({type(error).__name__}).")
+
+
+# FR-47: Telegram's own "share contact" button: it can only send the number of the account that presses it.
+CONTACT_KEYBOARD = {"keyboard": [[{"text": "Share my phone number", "request_contact": True}]],
+                    "resize_keyboard": True, "one_time_keyboard": True}
+REMOVE_KEYBOARD = {"remove_keyboard": True}
+
+
+def linked_profile(conn: Connection, resident_id: int) -> Any:
+    """The resident's profile (name, email) when their phone is linked, else None."""
+    return conn.execute(text("SELECT full_name FROM resident_profiles WHERE resident_id = :r AND moved_out_at IS NULL"),
+                        {"r": resident_id}).first()
+
+
+def contact_reply(conn: Connection, message: dict[str, Any], telegram_user_id: int, chat_id: int) -> tuple[str, bool]:
+    """Returns (reply, keep the button). Works only with the database, so it can be tested without Telegram."""
+    contact = message["contact"]
+    if contact.get("user_id") != telegram_user_id:  # a forwarded or someone else's contact card
+        return MESSAGES["phone_not_yours"], True
+    outcome, found = residents.link_telegram(conn, telegram_user_id, chat_id, contact.get("phone_number", ""))
+    if outcome in ("linked", "already"):
+        return MESSAGES["phone_linked"].format(name=found["full_name"], unit=found["unit_no"],
+                                               property=found["property"]), False
+    return MESSAGES["phone_not_confirmed" if outcome == "not_confirmed" else "phone_unknown"], False
+
+
+async def handle_contact(message: dict[str, Any], telegram_user_id: int, chat_id: int) -> None:
+    with get_engine().begin() as conn:
+        reply, keep = contact_reply(conn, message, telegram_user_id, chat_id)
+        resident = find_resident(conn, telegram_user_id)
+    await send_keyboard(chat_id, reply, CONTACT_KEYBOARD if keep else REMOVE_KEYBOARD)
+    if resident is not None:  # FR-52: bookings made before the phone was linked now get the invite and the email
+        await asyncio.to_thread(booking_sync.after_phone_linked, resident["id"])
+
+
+def booking_turn(telegram_user_id: int, resident_text: str, language: str | None = None) -> str | None:
+    """One turn with the AI booking assistant (FR-48), in its own transaction. Returns the reply, or None when the
+    message was not about booking (the caller then handles it as usual)."""
+    history = booking_agent.load_session(telegram_user_id) or []
+    try:
+        with get_engine().begin() as conn:
+            resident = find_resident(conn, telegram_user_id)
+            if resident is None:
+                return MESSAGES["not_registered"]
+            result = booking_agent.converse(conn, resident, history, resident_text)
+    except Exception:  # noqa: BLE001 - AI down, timeout, bad answer: never leave the resident without a reply
+        booking_agent.end_session(telegram_user_id)
+        return MESSAGES["agent_down"]
+    if result["not_booking"]:
+        booking_agent.end_session(telegram_user_id)
+        return None
+    if result["finished"]:
+        booking_agent.end_session(telegram_user_id)
+    else:
+        booking_agent.save_session(telegram_user_id, result["history"])
+    if result.get("booking_id"):  # FR-51: staff see what the resident asked, in English too; the card in their language
+        save_request_text(result["booking_id"], history, resident_text)
+        return translate.with_translation(result["reply"], language) if language else result["reply"]
+    return result["reply"]
+
+
+def save_request_text(booking_id: int, history: list[dict[str, Any]], resident_text: str) -> None:
+    """The resident's own words in the booking chat, saved on the booking (translated when Mandarin or Tamil)."""
+    said = [m["content"] for m in history if m.get("role") == "user" and m.get("content")] + [resident_text]
+    words = " / ".join(said)[:2000]
+    language = translate.script_language(words)
+    english = translate.to_english(words) if language else None
+    with get_engine().begin() as conn:
+        conn.execute(text("UPDATE bookings SET request_text = :t, request_language = :l, request_text_en = :e "
+                          "WHERE id = :b"), {"t": words, "l": language, "e": english, "b": booking_id})

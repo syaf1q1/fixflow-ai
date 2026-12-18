@@ -1,6 +1,6 @@
-# Project guidelines – FixFlow AI
+# Project guidelines – HuniOne
 
-These are the rules for building FixFlow AI. If a decision is not covered here, choose the simpler option and write
+These are the rules for building HuniOne. If a decision is not covered here, choose the simpler option and write
 it down in `ARCHITECTURE.md` under "Decisions and trade-offs".
 
 ## 1. The three main rules

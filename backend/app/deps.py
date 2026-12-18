@@ -23,7 +23,8 @@ def current_user(request: Request, conn: Connection = Depends(get_db)) -> Curren
     if user_id is None:
         raise HTTPException(status_code=401, detail="Please log in.")
     row = conn.execute(
-        text("SELECT id, email, role, company_id, email_verified FROM staff_users WHERE id = :id"),
+        text("SELECT id, email, role, company_id, email_verified FROM staff_users WHERE id = :id "
+             "AND deactivated_at IS NULL"),
         {"id": user_id},
     ).mappings().first()
     if row is None or not row["email_verified"]:
@@ -32,8 +33,11 @@ def current_user(request: Request, conn: Connection = Depends(get_db)) -> Curren
 
 
 def require_roles(*roles: str) -> Callable[..., CurrentUser]:
+    # FR-45: the management company ("manager") may also do everything a JMB admin may.
+    allowed = set(roles) | ({"manager"} if "admin" in roles else set())
+
     def check(user: CurrentUser = Depends(current_user)) -> CurrentUser:
-        if user.role not in roles:
+        if user.role not in allowed:
             raise HTTPException(status_code=403, detail="You do not have access to this page.")
         return user
 

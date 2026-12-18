@@ -11,6 +11,7 @@ Emails never contain resident names, units or Telegram ids.
 
 from sqlalchemy import Connection, text
 
+from app import notifications
 from app.audit import audit
 from app.job_emails import send_quietly, ticket_page
 from app.mailer import can_deliver, layout, send_email
@@ -21,10 +22,13 @@ def ticket_no(complaint_id: int) -> str:
     return f"FF-{complaint_id:06d}"
 
 
-def manager_addresses(conn: Connection) -> list[tuple[int, str]]:
-    """The managers: verified admin accounts that mail can reach."""
-    rows = conn.execute(
-        text("SELECT id, email FROM staff_users WHERE role = 'admin' AND email_verified ORDER BY id")).all()
+def manager_addresses(conn: Connection, complaint_id: int) -> list[tuple[int, str]]:
+    """Who is told: the JMB admins of the ticket's property and the management company (FR-45), verified and
+    reachable by mail."""
+    rows = conn.execute(text(
+        "SELECT s.id, s.email FROM staff_users s, complaints c WHERE c.id = :c AND s.email_verified "
+        "AND (s.role = 'manager' OR (s.role = 'admin' AND EXISTS (SELECT 1 FROM property_access a "
+        "WHERE a.staff_id = s.id AND a.property_id = c.property_id))) ORDER BY s.role, s.id"), {"c": complaint_id}).all()
     return [(r.id, r.email) for r in rows if can_deliver(r.email)]
 
 
@@ -33,13 +37,13 @@ def send_escalation_email(to: str, ticket: str, reason: str, owner: str | None, 
             ("Responsible staff", owner or "Nobody yet – please assign someone")]
     body, html = layout(f"Escalated: {ticket}", ["A ticket needs a manager's attention."], rows,
                         ("Open the ticket", link), tone="overdue")
-    send_email(to, f"FixFlow AI: {ticket} escalated", body, html)
+    send_email(to, f"HuniOne: {ticket} escalated", body, html)
 
 
 def send_owner_email(to: str, ticket: str, by: str, link: str) -> None:
     body, html = layout(f"You are responsible for {ticket}", [f"{by} made you the responsible staff member."],
                         [("Ticket", ticket)], ("Open the ticket", link))
-    send_email(to, f"FixFlow AI: you are responsible for {ticket}", body, html)
+    send_email(to, f"HuniOne: you are responsible for {ticket}", body, html)
 
 
 def escalate(conn: Connection, complaint_id: int, reason: str, actor_type: str, actor_id: int | None) -> list[tuple]:
@@ -48,7 +52,7 @@ def escalate(conn: Connection, complaint_id: int, reason: str, actor_type: str, 
         text("SELECT s.email FROM complaints c LEFT JOIN staff_users s ON s.id = c.owner_id WHERE c.id = :c"),
         {"c": complaint_id},
     ).scalar()
-    managers = manager_addresses(conn)
+    managers = manager_addresses(conn, complaint_id)
     told = ", ".join(email for _, email in managers) or "no manager email available"
     conn.execute(text("UPDATE complaints SET escalated_at = now() WHERE id = :c"), {"c": complaint_id})
     conn.execute(
@@ -57,6 +61,11 @@ def escalate(conn: Connection, complaint_id: int, reason: str, actor_type: str, 
         {"c": complaint_id, "t": actor_type, "a": actor_id, "d": f"{reason} – told: {told}"},
     )
     audit(conn, actor_type, actor_id, "escalate", f"complaint:{complaint_id}")
+    place = conn.execute(text("SELECT c.property_id, p.name FROM complaints c JOIN properties p ON p.id = c.property_id "
+                              "WHERE c.id = :c"), {"c": complaint_id}).one_or_none()
+    if place:  # FR-57: the HQ notification centre
+        notifications.add(conn, place.property_id, "escalated", f"{place.name}: {ticket_no(complaint_id)} escalated",
+                          reason, f"/complaints/{complaint_id}")
     details = {"ticket": ticket_no(complaint_id), "reason": reason, "owner": owner, "link": ticket_page(complaint_id)}
     return [(email, details) for _, email in managers]
 

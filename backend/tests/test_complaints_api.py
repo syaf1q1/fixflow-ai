@@ -144,7 +144,7 @@ def test_filters_only_accept_known_values(api):
     client, _, _, _ = api
     assert client.get("/complaints?status=open';DROP TABLE complaints;--").status_code == 422
     assert client.get("/complaints?tab=everything").status_code == 422
-    assert client.get("/complaints?block=C").status_code == 422
+    assert client.get("/complaints?block=AB").status_code == 422  # one letter (any: landed estates use streets)
 
 
 def test_summary_counts(api):

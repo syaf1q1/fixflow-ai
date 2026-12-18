@@ -27,8 +27,8 @@ async function showAlerts() {
 </script>
 
 <template>
-  <button class="icon-button bell" aria-label="Emergencies and overdue tickets" @click="showAlerts">
-    <FlowIcon name="bell" /><span v-if="summary?.emergency || summary?.overdue" />
+  <button class="icon-button bell" aria-label="Emergencies and overdue tickets" title="Emergencies and overdue tickets" @click="showAlerts">
+    <FlowIcon name="siren" /><span v-if="summary?.emergency || summary?.overdue" />
   </button>
   <dialog ref="panel" aria-labelledby="alerts-title">
     <div class="page-head">
@@ -55,5 +55,5 @@ async function showAlerts() {
 .bell span { position: absolute; top: 6px; right: 6px; background: #ec565a; border: 2px solid var(--panel); border-radius: 50%; width: 11px; height: 11px; }
 .bell .icon { width: 22px; height: 22px; }
 .alert { display: grid; align-items: center; grid-template-columns: auto 1fr auto; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); }
-.alert small { display: block; font-size: 13px; color: var(--muted); font-weight: 400; }
+.alert small { display: block; font-size: 14px; color: var(--muted); font-weight: 400; }
 </style>

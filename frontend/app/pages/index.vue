@@ -15,6 +15,7 @@ const TABS: { value: Tab, label: string }[] = [
 ]
 const REFRESH_SECONDS = 30
 
+const { areaLabel, areaCodes } = usePropertyAreas()
 const api = useApi()
 const tab = ref<Tab>('active')
 const filters = reactive({ urgency: '', type: '', block: '', status: '', q: '', mine: '' })
@@ -30,35 +31,10 @@ const loading = ref(false)
 const updatedAt = ref<number | null>(null)
 const now = ref(Date.now())
 
-// "Log a complaint": for complaints that come by phone, at the counter or from the guardhouse
-// (no signal in a lift, no internet, the bot is down). Same AI and code rules; no Telegram messages.
-interface Logged { id: number, ticket: string, emergency: boolean }
-const logDialog = ref<HTMLDialogElement>()
-const logForm = reactive({ source: 'phone', unit: '', text: '' })
-const logError = ref('')
-const logging = ref(false)
-
-async function logComplaint() {
-  logging.value = true
-  logError.value = ''
-  try {
-    const result = await api<Logged>('/complaints', {
-      method: 'POST',
-      body: { source: logForm.source, unit: logForm.unit.trim() || null, text: logForm.text },
-    })
-    if (result.emergency) {
-      window.alert(`${result.ticket} looks like an EMERGENCY.\nCall the guardhouse and the lift or emergency services now. `
-        + 'FixFlow only records it.')
-    }
-    Object.assign(logForm, { source: 'phone', unit: '', text: '' })
-    await navigateTo(`/complaints/${result.id}`)
-  } catch (e) {
-    logError.value = errorMessage(e, 'Could not save it. Check the unit number (like A-12-03) and try again.')
-  } finally {
-    logging.value = false
-  }
-}
-
+// Keep the queue immediately available on phones. Charts can be toggled independently of the filters.
+const insights = ref(window.matchMedia('(min-width: 961px)').matches)
+const { state: property } = useProperty()
+const { user } = useAuth()
 const metrics: { key: keyof Summary, label: string, icon: string }[] = [
   { key: 'open', label: 'Open tickets', icon: 'layers' },
   { key: 'emergency', label: 'Emergency', icon: 'siren' },
@@ -74,10 +50,10 @@ const hasFilters = computed(() => Boolean(filterCount.value || filters.q))
 
 // Never change workflow status here. The server puts each ticket in its column and keeps the queue order.
 const columns = [
-  { key: 'open', title: 'Open', color: '#084bf1' },
-  { key: 'progress', title: 'In progress', color: '#2268ee' },
-  { key: 'approval', title: 'Needs approval', color: '#7439ed' },
-  { key: 'closed', title: 'Closed', color: '#16a34a' },
+  { key: 'open', title: 'Open', color: '#0d986e' },
+  { key: 'progress', title: 'In progress', color: '#d89623' },
+  { key: 'approval', title: 'Needs approval', color: '#8865bb' },
+  { key: 'closed', title: 'Closed', color: '#77828f' },
 ] as const
 type Column = typeof columns[number]['key']
 const expanded = ref<Column | null>(null)
@@ -209,28 +185,33 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="board">
-    <div class="metrics" aria-label="Ticket summary">
-      <button v-for="metric in metrics" :key="metric.key" :class="'tone-' + metric.key" @click="shortcut(metric.key)">
-        <span>
-          <FlowIcon :name="metric.icon" />
-          <strong>{{ summary?.[metric.key] ?? '–' }}</strong>
-          <span>{{ metric.label }}</span>
-        </span>
-      </button>
-    </div>
-
+    <NuxtLink v-if="user?.role === 'manager' && property.current" to="/portfolio#map" class="button back-hq"
+              title="Back to the HQ Dashboard (all properties)"><FlowIcon name="left" />Back to HQ</NuxtLink>
+    <PropertyHero v-if="property.current" :property="property.current" :open="summary?.open" />
     <div class="toolbar">
-      <h1>Ticket board</h1>
+      <div class="heading">
+        <p class="eyebrow">Property operations</p>
+        <h1>Ticket board</h1>
+      </div>
       <form role="search" @submit.prevent="search()">
-        <input v-model="filters.q" type="search" maxlength="100" placeholder="Search tickets..." aria-label="Search by ticket or words" @input="search(350)">
+        <input v-model="filters.q" type="search" maxlength="100" placeholder="Search tickets…" aria-label="Search by ticket or words" @input="search(350)">
         <button class="icon-button" aria-label="Search"><FlowIcon name="search" /></button>
       </form>
       <button class="secondary filter-button" :aria-expanded="showFilters" aria-controls="ticket-filters" @click="showFilters = !showFilters">
         <FlowIcon name="filter" />Filters{{ filterCount ? ' (' + filterCount + ')' : '' }}
       </button>
-      <button class="add" @click="logDialog?.showModal()"><FlowIcon name="plus" />Log complaint</button>
+      <button v-if="property.current && !hasFilters && !expanded && !showFilters" class="secondary charts" :aria-expanded="insights" @click="insights = !insights">
+        <FlowIcon name="charts" />{{ insights ? 'Hide charts' : 'Show charts' }}
+      </button>
     </div>
-
+    <div class="metrics" aria-label="Ticket summary">
+      <button v-for="metric in metrics" :key="metric.key" class="metric card" :class="'tone-' + metric.key" @click="shortcut(metric.key)">
+        <span class="metric-label"><FlowIcon :name="metric.icon" />{{ metric.label }}</span>
+        <strong>{{ summary?.[metric.key] ?? '–' }}</strong>
+        <FlowIcon name="upRight" />
+      </button>
+    </div>
+    <TicketInsights v-if="insights && property.current" v-show="!hasFilters && !expanded && !showFilters" />
     <div v-show="showFilters" id="ticket-filters" class="paper">
       <nav class="tabs" aria-label="Ticket lists">
         <button v-for="item in TABS" :key="item.value" :class="{ active: tab === item.value }"
@@ -241,9 +222,9 @@ onBeforeUnmount(() => {
         </button>
       </nav>
       <div class="filters">
-        <label class="field">Block
-          <select v-model="filters.block" aria-label="Block" @change="search()">
-            <option value="">All blocks</option><option value="A">Block A</option><option value="B">Block B</option>
+        <label class="field">{{ areaLabel }}
+          <select v-model="filters.block" :aria-label="areaLabel" @change="search()">
+            <option value="">All {{ areaLabel.toLowerCase() }}s</option><option v-for="code in areaCodes" :key="code" :value="code">{{ areaLabel }} {{ code }}</option>
           </select>
         </label>
         <label class="field">Urgency
@@ -274,7 +255,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="(!showFilters && hasFilters) || expanded" class="applied">
       <template v-if="!showFilters">
-        <span v-if="filters.block">Block {{ filters.block }}</span>
+        <span v-if="filters.block">{{ areaLabel }} {{ filters.block }}</span>
         <span v-if="filters.urgency" class="capitalize">{{ filters.urgency }}</span>
         <span v-if="filters.type" class="capitalize">{{ filters.type }}</span>
         <span v-if="filters.status">{{ STATUS_LABELS[filters.status] }}</span>
@@ -309,144 +290,51 @@ onBeforeUnmount(() => {
         <template v-else-if="updatedAt"> · Updated {{ new Date(updatedAt).toLocaleTimeString('en-MY', { timeZone: 'Asia/Kuala_Lumpur' }) }}</template>
       </span>
     </footer>
-
-    <dialog ref="logDialog" aria-labelledby="log-title" @cancel="logging && $event.preventDefault()">
-      <div class="page-head">
-        <h2 id="log-title">Log complaint</h2>
-        <button class="icon-button" :disabled="logging" aria-label="Close" @click="logDialog?.close()"><FlowIcon name="x" /></button>
-      </div>
-      <form class="form" @submit.prevent="logComplaint">
-        <p class="hint">For reports outside Telegram, call the person back with updates. FixFlow will sort the complaint as usual.</p>
-        <label>Source
-          <select v-model="logForm.source">
-            <option value="phone">Phone call</option><option value="walk_in">At the counter</option><option value="guardhouse">Guardhouse</option>
-          </select>
-        </label>
-        <label>Unit (leave blank for a common area)
-          <input v-model="logForm.unit" maxlength="10" placeholder="A-12-03" aria-label="Unit">
-        </label>
-        <label>Complaint
-          <textarea v-model="logForm.text" rows="4" maxlength="2000" required placeholder="Use the caller’s words. Leave out names and phone numbers." />
-        </label>
-        <p class="hint"><strong>If anyone is in danger or trapped in a lift, call the guardhouse and emergency services first.</strong></p>
-        <p v-if="logError" class="error" role="alert">{{ logError }}</p>
-        <div class="buttons">
-          <button type="button" class="secondary" :disabled="logging" @click="logDialog?.close()">Cancel</button>
-          <button type="submit" :disabled="logging || !logForm.text.trim()">{{ logging ? 'Saving…' : 'Save ticket' }}</button>
-        </div>
-      </form>
-    </dialog>
   </section>
 </template>
 
 <style scoped>
-.metrics {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1.13fr .92fr 1.23fr;
-  align-items: center;
-  padding: 10px 0;
-  border: 1px solid #dbe8fc;
-  background: white;
-  border-radius: 16px;
-  box-shadow: 0 2px 5px #225ab00a, 0 5px 15px #1949860c;
-}
-.metrics button {
-  --tone: #113c72;
-  min-width: 0;
-  color: var(--ink);
-  position: relative;
-  padding: 0 clamp(6px, 1.1vw, 20px);
-  background: none;
-  font-weight: 550;
-  font-size: clamp(13px, 1.13vw, 17px);
-}
-.metrics button + button::before {
-  content: '';
-  position: absolute;
-  height: 75%;
-  left: 0;
-  width: 1px;
-  background: #c4d2e6;
-}
-.metrics button > span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1;
-  gap: clamp(7px, .74vw, 12px);
-  padding: 9px 4px;
-  border-radius: 12px;
-}
-.metrics button:hover:not(:disabled) { background: none; }
-.metrics button:hover > span { background: var(--tint); }
-.metrics strong { font-size: clamp(24px, 2.25vw, 34px); line-height: 1.1; color: var(--tone); font-weight: 800; letter-spacing: -.025em; }
-.metrics .icon { color: var(--tone); width: clamp(23px,2.2vw,34px); height: auto; }
-.metrics .tone-open { --tone: var(--accent); }
-.metrics .tone-emergency { --tone: var(--red); color: var(--red); }
-.metrics .tone-emergency > span { background: #ffedf0; }
-.metrics .tone-emergency:hover > span { background: #ffdee3; }
-.metrics .tone-overdue { --tone: #c44700; }
-.toolbar { display: flex; align-items: center; gap: clamp(10px, 1.1vw, 18px); padding: 3px 0; }
-.toolbar h1 { margin-right: auto; letter-spacing: -.04em; font-size: clamp(28px,2.4vw,38px); font-weight: 780; }
-.toolbar form { width: min(30vw, 460px); position: relative; }
-.toolbar input, .toolbar button:not(.icon-button) {
-  min-height: clamp(44px, 3.45vw, 52px);
-  font-size: clamp(15px, 1.14vw, 18px);
-  border-radius: 12px;
-}
-.toolbar input { width: 100%; padding-left: 48px; }
-.toolbar .icon { width: 22px; height: 22px; }
-.toolbar .icon-button { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); background: transparent; }
-.toolbar button:not(.icon-button) { padding-inline: clamp(14px, 1.6vw, 25px); gap: 9px; }
+.toolbar { display: flex; align-items: center; gap: 10px; }
+.heading { margin-right: auto; }
+.toolbar form { width: clamp(190px,23vw,390px); position: relative; }
+.toolbar input { width: 100%; padding-left: 42px; }
+.toolbar .icon-button { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); background: transparent; }
+.metric { position: relative; }
+.metric > .icon { position: absolute; bottom: 16px; right: 16px; color: var(--muted); width: 16px; }
+.metric:hover:not(:disabled) { background: var(--tint); border-color: var(--gold-line); }
+.tone-emergency { --tone: var(--red); }
+.tone-overdue { --tone: var(--amber); }
+.tone-waiting_approval { --tone: var(--violet); }
+:is(.tone-emergency,.tone-overdue) strong { color: var(--tone); }
 .filters { align-items: end; }
 .filters label { flex: 1 1 135px; }
-.applied { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 14px; color: var(--blue); }
-.applied button { padding: 5px 10px; min-height: 34px; font-size: 13px; }
-.columns { display: grid; align-items: start; grid-template-columns: repeat(4,minmax(0,1fr)); gap: clamp(12px, 1.1vw, 18px); }
+.applied { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 14px; color: var(--accent); }
+.applied button { padding: 5px 10px; min-height: 34px; font-size: 14px; }
+.columns { display: grid; align-items: start; grid-template-columns: repeat(4,minmax(0,1fr)); gap: clamp(10px, 1vw, 18px); }
 .columns.focused { grid-template-columns: minmax(0,1fr); }
-dialog .buttons { justify-content: end; }
-@media (max-width: 1280px) {
+@container workspace (max-width: 1000px) {
   .columns:not(.focused) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 1080px) {
-  .metrics button > span { flex-wrap: wrap; gap: 3px 8px; }
-  .metrics button > span > span { flex-basis: 100%; }
-  .metrics button { font-size: 13px; }
-  .metrics { padding: 6px 0; }
-}
-@media (max-width: 890px) {
-  .columns { grid-template-columns: minmax(0, 1fr); }
-  .toolbar h1 { font-size: 25px; }
-  .toolbar button:not(.icon-button) { padding-inline: 12px; font-size: 14px; }
-  .toolbar form { width: 27vw; }
-}
-@media (max-width: 710px) {
-  .toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px 9px; padding: 0; }
+@container workspace (max-width: 770px) {
+  .toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px 8px; }
   .toolbar form { width: 100%; }
-  .toolbar .add { grid-column: 2; grid-row: 1; }
-  .metrics { grid-template-columns: repeat(6, minmax(0,1fr)); row-gap: 4px; }
-  .metrics button { grid-column: span 2; padding-inline: 3px; }
-  .metrics button:nth-child(n+4) { grid-column: span 3; }
-  .metrics button:nth-child(4)::before { display: none; }
-  .metrics button > span { padding: 6px 1px; gap: 3px 6px; }
-  .metrics button > span > span { flex-basis: auto; }
+  .heading:not(:has(~ .charts)) { grid-column: 1/-1; }
+  .toolbar .charts { grid-column: 2; grid-row: 1; }
+  .toolbar .secondary { padding-inline: 10px; font-size: 14px; }
+  .metric > .icon { display: none; }
+  .metric { justify-content: space-between; }
+  .metrics .metric-label { font-size: 13.5px; }
+  .heading .eyebrow { font-size: 13px; }
   #ticket-filters .tabs { padding-top: 14px; }
 }
-@media (max-width: 520px) {
-  .metrics button { font-size: 12px; }
-  .metrics button > span > span { flex-basis: 100%; }
-  .metrics strong { font-size: 22px; }
-  .metrics .icon { width: 20px; }
-  .toolbar h1 { font-size: clamp(18px,5.6vw,25px); }
-  .toolbar .icon { width: 18px; height: 18px; }
-  .toolbar .icon-button { left: 0; width: 34px; }
-  .toolbar input { padding-left: 33px; font-size: 14px; }
-  .toolbar button:not(.icon-button) { padding-inline: 9px; gap: 6px; font-size: 13px; }
-  .toolbar .add { white-space: nowrap; }
+@container workspace (max-width: 540px) {
+  .columns:not(.focused) { grid-template-columns: minmax(0,1fr); }
+  .metrics .metric-label { display: block; }
+  .metric-label .icon { display: block; margin-bottom: 4px; }
+  .metrics .metric { justify-content: space-between; }
 }
-@media (max-width: 380px) {
-  .metrics button { font-size: 11px; }
-  .toolbar button:not(.icon-button) { padding-inline: 7px; font-size: 12px; }
-  .toolbar input { padding-right: 3px; font-size: 13px; }
-}
+/* The manager's way back to the HQ Dashboard, right above the property's banner. */
+.back-hq { justify-self: start; align-self: flex-start; width: fit-content; gap: 6px; min-height: 40px; padding: 8px 16px 8px 12px; border-radius: 30px; font-size: 14px; text-decoration: none; }
+.back-hq:hover { color: var(--gold); text-decoration: none; }
+.back-hq .icon { width: 17px; height: 17px; }
 </style>

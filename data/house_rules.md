@@ -1,6 +1,6 @@
 # House Rules – Residensi Contoh (MOCK DATA)
 
-> Mock house rules for the FixFlow AI demo. The condo, rules, amounts and phone numbers are invented.
+> Mock house rules for the HuniOne demo. The condo, rules, amounts and phone numbers are invented.
 > Keep the "Rule x.y" numbers: the AI quotes them, and the test set (`eval/test_complaints.jsonl`) checks them.
 > Some topics (for example barbecues on balconies) are left out on purpose, to test the
 > "not found in house rules" answer.
@@ -12,7 +12,7 @@ and apply to all owners, tenants, their families, visitors and contractors.
 - **Rule 1.1** Renovation work is allowed Monday to Friday, 9:00 am to 5:00 pm, and Saturday 9:00 am to 1:00 pm.
   No renovation on Sundays and public holidays.
 - **Rule 1.2** Owners must apply to the management office at least 7 days before renovation starts
-  (in FixFlow: the `/renovate` command). Work may start only after the management approves and gives a permit number.
+  (in HuniOne: the `/renovate` command). Work may start only after the management approves and gives a permit number.
 - **Rule 1.3** A refundable renovation deposit of RM 1,000 is paid at the management office before work starts.
   It is returned after the management checks that common areas are clean and undamaged.
 - **Rule 1.4** At most 10 contractor workers may be registered for one permit. Workers must show the permit number

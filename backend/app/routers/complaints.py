@@ -10,13 +10,13 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import Connection, text
 
 from app.ai.rules import find_emergencies
@@ -24,13 +24,15 @@ from app.ai.same_problem import linked_chats
 from app.ai.workflow import DecisionError, decide, process_complaint
 from app.audit import audit
 from app.bot.handlers import MESSAGES, ticket_no
+from app.bot.resident_language import for_resident
 from app.bot.telegram_api import send_message
 from app.db import get_db, get_engine
 from app.deps import CurrentUser, require_roles
 from app.job_emails import contractor_addresses, send_job_closed_email, send_new_job_email, send_quietly
-from app.photos import UPLOAD_DIR
+from app.photos import MEDIA_TYPES, UPLOAD_DIR
 from app.routers.jobs import where_text
 from app.paging import PageArg, SizeArg, answer, window
+from app.properties import current_property, ticket_access
 from app.sla import FINISHED_STATUSES, due_time, is_overdue, overdue_sql, queue_order_sql
 
 logger = logging.getLogger(__name__)
@@ -39,7 +41,8 @@ LIST_LIMIT = 200
 
 # Every route in this file is for staff and admins only (checked on the server, NFR-01).
 staff_only = require_roles("staff", "admin")
-router = APIRouter(prefix="/complaints", tags=["complaints"], dependencies=[Depends(staff_only)])
+# FR-44: every /complaints/{complaint_id}/... route also checks the ticket is in a property this login may open.
+router = APIRouter(prefix="/complaints", tags=["complaints"], dependencies=[Depends(staff_only), Depends(ticket_access)])
 
 Tab = Literal["active", "approval", "staff", "auto_replied", "closed"]
 Status = Literal["new", "not_sorted", "auto_replied", "open", "waiting_approval", "approved", "rejected",
@@ -47,7 +50,7 @@ Status = Literal["new", "not_sorted", "auto_replied", "open", "waiting_approval"
 Urgency = Literal["low", "normal", "high", "emergency"]
 ComplaintType = Literal["plumbing", "electrical", "lift", "security", "cleanliness", "facilities", "noise",
                         "renovation", "other"]
-Block = Literal["A", "B"]
+Block = Annotated[str, StringConstraints(pattern=r"^[A-Z]$")]  # a block or, in landed estates, a street
 
 _TICKET = re.compile(r"^\s*(?:FF-?)?0*(\d{1,9})\s*$", re.IGNORECASE)
 
@@ -56,7 +59,7 @@ DONE_STATUSES = FINISHED_STATUSES  # auto_replied, closed, rejected, linked
 
 _LIST_SQL = """
 SELECT c.id, c.created_at, c.sla_due_at, c.closed_at, c.urgency, c.complaint_type, c.location, c.route, c.status,
-       c.text, c.source, c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block, c.feedback, c.reopened_count,
+       c.text, c.text_en, c.language, c.input_kind, c.source, c.photo_path IS NOT NULL AS has_photo, u.unit_no, u.block, c.feedback, c.reopened_count,
        count(*) OVER () AS total_count, c.owner_id, c.escalated_at, own.email AS owner_email,
        (SELECT count(*) FROM complaints l WHERE l.same_as = c.id AND l.status = 'linked') AS also_reported,
        (SELECT cc.name FROM jobs j JOIN contractor_companies cc ON cc.id = j.company_id
@@ -100,13 +103,14 @@ def list_complaints(
     page_size: int = SizeArg,
     conn: Connection = Depends(get_db),
     user: CurrentUser = Depends(staff_only),
+    property_id: int = Depends(current_property),
 ) -> Any:
     """The ticket queue: emergencies first, then overdue, then the soonest due time (app/sla.py), ticket id last.
     The Closed list is newest-closed first instead. The database filters and sorts ALL matching tickets before a
     page is cut out, so an old open emergency is always on page 1 (app/paging.py).
     column = one board column (open / progress / approval); extra = overdue, or reported today (Malaysia time)."""
-    where = ["true"]
-    params: dict[str, Any] = {**window(page, page_size, limit), "done": list(DONE_STATUSES)}
+    where = ["c.property_id = :property"]  # FR-44: only the selected property
+    params: dict[str, Any] = {**window(page, page_size, limit), "done": list(DONE_STATUSES), "property": property_id}
     number = _TICKET.match(q) if q else None
     if number:  # a ticket number finds the ticket in any tab (also a report joined to another ticket)
         pass
@@ -175,7 +179,9 @@ def list_complaints(
             "reopened": r.reopened_count,
             "owner": r.owner_email,  # FR-37
             "escalated": r.escalated_at is not None and r.status not in DONE_STATUSES,
-            "preview": r.text[:80],
+            "preview": (r.text_en or r.text)[:80],  # FR-51: staff read the English of a Mandarin/Tamil message
+            "language": r.language,
+            "input_kind": r.input_kind,
         }
         for r in rows
     ]
@@ -183,22 +189,24 @@ def list_complaints(
 
 
 @router.get("/summary")
-def summary(conn: Connection = Depends(get_db)) -> dict[str, int]:
-    """The count tiles at the top of the monitoring screen."""
+def summary(conn: Connection = Depends(get_db), property_id: int = Depends(current_property)) -> dict[str, int]:
+    """The count tiles at the top of the monitoring screen (the selected property only)."""
     rows = conn.execute(
-        text("SELECT created_at, sla_due_at, urgency, status FROM complaints WHERE status <> ALL(:done)"),
-        {"done": list(DONE_STATUSES)},
+        text("SELECT created_at, sla_due_at, urgency, status FROM complaints WHERE status <> ALL(:done) "
+             "AND property_id = :p"),
+        {"done": list(DONE_STATUSES), "p": property_id},
     ).all()
     now = _now()
     start_of_day = datetime.now(MALAYSIA_TIME).replace(hour=0, minute=0, second=0, microsecond=0)
     auto_replied_today = conn.execute(
-        text("SELECT count(*) FROM complaints WHERE status = 'auto_replied' AND created_at >= :d"),
-        {"d": start_of_day},
+        text("SELECT count(*) FROM complaints WHERE status = 'auto_replied' AND created_at >= :d AND property_id = :p"),
+        {"d": start_of_day, "p": property_id},
     ).scalar_one()
     feedback = conn.execute(  # FR-33: answers to "is it fixed?" in the last 30 days (every answer counts)
         text("SELECT count(*) FILTER (WHERE event = 'feedback_fixed') AS fixed, count(*) AS answered "
-             "FROM complaint_events WHERE event IN ('feedback_fixed', 'feedback_not_fixed') "
-             "AND created_at > now() - interval '30 days'")
+             "FROM complaint_events e JOIN complaints c ON c.id = e.complaint_id "
+             "WHERE e.event IN ('feedback_fixed', 'feedback_not_fixed') "
+             "AND e.created_at > now() - interval '30 days' AND c.property_id = :p"), {"p": property_id}
     ).one()
     return {
         "open": len(rows),
@@ -212,7 +220,7 @@ def summary(conn: Connection = Depends(get_db)) -> dict[str, int]:
 
 
 Source = Literal["phone", "walk_in", "guardhouse"]
-_UNIT = re.compile(r"^[AB]-\d{2}-\d{2}$")
+_UNIT = re.compile(r"^[A-Z]-\d{2}-\d{2}$")
 
 
 class LogIn(BaseModel):
@@ -246,7 +254,8 @@ class LoggedOut(BaseModel):
 
 
 @router.post("", status_code=201)
-def log_complaint(body: LogIn, background: BackgroundTasks, user: CurrentUser = Depends(staff_only)) -> LoggedOut:
+def log_complaint(body: LogIn, background: BackgroundTasks, user: CurrentUser = Depends(staff_only),
+                  property_id: int = Depends(current_property)) -> LoggedOut:
     """Staff type in a complaint that came by phone, at the counter or from the guardhouse.
 
     It gets a ticket number and goes through the same AI workflow and code rules as a Telegram complaint.
@@ -257,12 +266,14 @@ def log_complaint(body: LogIn, background: BackgroundTasks, user: CurrentUser = 
     with get_engine().begin() as conn:  # saved (committed) before the AI runs, as for Telegram complaints (FR-16)
         unit_id = None
         if body.unit:
-            unit_id = conn.execute(text("SELECT id FROM units WHERE unit_no = :u"), {"u": body.unit}).scalar()
+            unit_id = conn.execute(text("SELECT id FROM units WHERE unit_no = :u AND property_id = :p"),
+                                   {"u": body.unit, "p": property_id}).scalar()  # FR-44: in this property
             if unit_id is None:
                 raise HTTPException(status_code=422, detail="There is no unit with that number.")
         complaint_id = conn.execute(
-            text("INSERT INTO complaints (unit_id, source, logged_by, text) VALUES (:u, :s, :by, :t) RETURNING id"),
-            {"u": unit_id, "s": body.source, "by": user.id, "t": body.text},
+            text("INSERT INTO complaints (unit_id, source, logged_by, text, property_id) "
+                 "VALUES (:u, :s, :by, :t, :p) RETURNING id"),
+            {"u": unit_id, "s": body.source, "by": user.id, "t": body.text, "p": property_id},
         ).scalar_one()
         _record(conn, complaint_id, user, "created", f"Logged by staff: {detail[body.source]}")
     # The AI runs after the answer, so the staff member is not kept waiting (about 5 seconds).
@@ -310,7 +321,7 @@ def get_complaint(
     ).mappings().all()
     also = conn.execute(
         text(
-            "SELECT l.id, l.text, l.created_at, l.source, u.unit_no FROM complaints l "
+            "SELECT l.id, l.text, l.text_en, l.created_at, l.source, u.unit_no FROM complaints l "
             "LEFT JOIN residents r ON r.id = l.resident_id LEFT JOIN units u ON u.id = COALESCE(r.unit_id, l.unit_id) "
             "WHERE l.same_as = :c AND l.status = 'linked' ORDER BY l.id"
         ),
@@ -322,9 +333,13 @@ def get_complaint(
         "id": row["id"],
         "ticket": ticket_no(row["id"]),
         "text": row["text"],
+        "text_en": row["text_en"],  # FR-51: English for staff when the resident wrote Mandarin or Tamil
+        "language": row["language"],
+        "input_kind": row["input_kind"],  # text, voice or video (FR-50/52)
         "unit": row["unit_no"],
         "block": row["block"],
         "has_photo": row["photo_path"] is not None,
+        "has_media": row["media_path"] is not None,  # FR-52: the voice note or video, to play
         "source": row["source"],
         "logged_by": row["logged_by_email"],
         "can_message": row["telegram_chat_id"] is not None,  # staff-logged tickets: call the person back
@@ -344,7 +359,7 @@ def get_complaint(
                     if row["status"] == "linked" and row["same_as"] else None),
         "also_reported": [
             {"id": a.id, "ticket": ticket_no(a.id), "unit": a.unit_no, "source": a.source, "created_at": a.created_at,
-             "text": a.text}
+             "text": a.text, "text_en": a.text_en}
             for a in also
         ],
         "ai": {
@@ -389,6 +404,20 @@ def get_photo(
     return FileResponse(path, media_type=media, headers={"Cache-Control": "private, no-store"})
 
 
+@router.get("/{complaint_id}/media")
+def get_media(
+    complaint_id: int, conn: Connection = Depends(get_db), user: CurrentUser = Depends(staff_only)
+) -> FileResponse:
+    """FR-52: the resident's voice note or video, only behind the staff login (like photos)."""
+    media = conn.execute(text("SELECT media_path FROM complaints WHERE id = :c"), {"c": complaint_id}).scalar()
+    path = UPLOAD_DIR / Path(media or "").name  # only the plain file name: no "../" tricks
+    if not media or not path.is_file():
+        raise HTTPException(status_code=404, detail="No voice note or video for this ticket.")
+    audit(conn, user.role, user.id, "view_media", f"complaint:{complaint_id}")
+    kind = MEDIA_TYPES.get(path.suffix.lstrip("."), "application/octet-stream")
+    return FileResponse(path, media_type=kind, headers={"Cache-Control": "private, no-store"})
+
+
 class TextIn(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 
@@ -429,7 +458,7 @@ async def _tell_resident(chat_id: int | None, message: str, ticket: str) -> bool
     if chat_id is None:
         return False
     try:
-        await send_message(chat_id, message)
+        await send_message(chat_id, await for_resident(chat_id, message))  # FR-51: + Mandarin/Tamil copy
         return True
     except httpx.HTTPError as error:
         logger.warning("Message for %s not sent: %s", ticket, type(error).__name__)
@@ -577,6 +606,11 @@ async def decide_complaint(complaint_id: int, body: DecisionIn, user: CurrentUse
 TRADE_FOR_TYPE = {"plumbing": "plumbing", "electrical": "electrical", "lift": "lift",
                   "cleanliness": "cleaning", "security": "security"}
 ACTIVE_JOB_STATUSES = ("assigned", "accepted", "in_progress")
+# FR-45: a company may get a job only when it is active, contracted for the ticket's property (:p) and its contract
+# has started and not ended (Malaysia date). Fixed SQL, values as parameters.
+CONTRACTED = ("c.active AND EXISTS (SELECT 1 FROM company_properties cp WHERE cp.company_id = c.id AND cp.property_id = :p) "
+              "AND (c.contract_start IS NULL OR c.contract_start <= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date) "
+              "AND (c.contract_end IS NULL OR c.contract_end >= (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date)")
 # A contractor can only be sent to tickets that are still being handled by the office.
 CANNOT_ASSIGN = {"closed": "This ticket is closed.", "rejected": "This ticket is closed.",
                  "auto_replied": "This ticket was answered automatically.",
@@ -588,9 +622,10 @@ def panel_companies(complaint_id: int, conn: Connection = Depends(get_db)) -> li
     """Active JMB panel companies, the ones for this ticket's trade first."""
     row = _load(conn, complaint_id)
     trade = TRADE_FOR_TYPE.get(row["complaint_type"] or "", "general")
-    companies = conn.execute(
-        text("SELECT id, name, trade FROM contractor_companies WHERE active ORDER BY (trade = :t) DESC, name"),
-        {"t": trade},
+    companies = conn.execute(  # FR-45: contracted for this property, contract running today
+        text("SELECT id, name, trade FROM contractor_companies c WHERE " + CONTRACTED
+             + " ORDER BY (trade = :t) DESC, name"),
+        {"t": trade, "p": row["property_id"]},
     ).mappings().all()
     return [{**company, "suggested": company["trade"] == trade} for company in companies]
 
@@ -625,6 +660,7 @@ def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> Assigned:
     with get_engine().begin() as conn:
         row = conn.execute(
             text("SELECT c.status, c.same_as, c.location, c.complaint_type, c.urgency, c.created_at, c.sla_due_at, "
+                 "c.property_id, "
                  "r.telegram_chat_id, "
                  "u.unit_no, u.block FROM complaints c LEFT JOIN residents r ON r.id = c.resident_id "
                  "LEFT JOIN units u ON u.id = COALESCE(r.unit_id, c.unit_id) WHERE c.id = :c FOR UPDATE OF c"),
@@ -645,11 +681,13 @@ def _assign(complaint_id: int, user: CurrentUser, body: AssignIn) -> Assigned:
         ).scalar_one()
         if busy:
             raise HTTPException(status_code=409, detail="A contractor is already working on this ticket.")
+        complaint_property = row.property_id
         company = conn.execute(
-            text("SELECT name FROM contractor_companies WHERE id = :id AND active"), {"id": body.company_id}
+            text("SELECT name FROM contractor_companies c WHERE id = :id AND " + CONTRACTED),
+            {"id": body.company_id, "p": complaint_property},
         ).scalar()
         if company is None:
-            raise HTTPException(status_code=422, detail="Pick an active company from the JMB panel.")
+            raise HTTPException(status_code=422, detail="Pick a company contracted for this property (Contractors page).")
         conn.execute(
             text("INSERT INTO jobs (complaint_id, company_id, assigned_by) VALUES (:c, :co, :u)"),
             {"c": complaint_id, "co": body.company_id, "u": user.id},
@@ -703,12 +741,12 @@ def _unlink(report_id: int, user: CurrentUser) -> tuple[int | None, int]:
         return row.telegram_chat_id, row.same_as
 
 
-@router.post("/{report_id}/unlink")
-async def unlink(report_id: int, user: CurrentUser = Depends(staff_only)) -> SentOut:
+@router.post("/{complaint_id}/unlink")
+async def unlink(complaint_id: int, user: CurrentUser = Depends(staff_only)) -> SentOut:
     """The AI joined a report to the wrong ticket: it becomes a ticket of its own again (a person corrects the AI).
     The resident is told, because they were told it had joined the other ticket."""
-    chat_id, _main = await run_in_threadpool(_unlink, report_id, user)
-    ticket = ticket_no(report_id)
+    chat_id, _main = await run_in_threadpool(_unlink, complaint_id, user)
+    ticket = ticket_no(complaint_id)
     sent = await _tell_resident(chat_id, MESSAGES["unlinked"].format(ticket=ticket), ticket)
     return SentOut(ticket=ticket, status="open", sent_to_resident=sent)
 

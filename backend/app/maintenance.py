@@ -46,10 +46,11 @@ def make_visit(conn: Connection, asset: Any, due: date) -> tuple[int, list[str]]
     note = job_note(asset)
     complaint_id = conn.execute(text(
         "INSERT INTO complaints (resident_id, unit_id, source, text, complaint_type, urgency, location, request_type, "
-        "route, route_reasons, status, sla_due_at, job_note, asset_id, created_at) "
+        "route, route_reasons, status, sla_due_at, job_note, asset_id, created_at, property_id) "
         "VALUES (NULL, NULL, 'schedule', :t, :k, 'normal', 'common_area', 'report_problem', 'staff', "
-        "ARRAY['Scheduled maintenance'], 'assigned', :due, :note, :a, now()) RETURNING id"),
-        {"t": note, "k": CATEGORY_TYPE[asset.category], "due": end_of(due), "note": note, "a": asset.id},
+        "ARRAY['Scheduled maintenance'], 'assigned', :due, :note, :a, now(), :p) RETURNING id"),
+        {"t": note, "k": CATEGORY_TYPE[asset.category], "due": end_of(due), "note": note, "a": asset.id,
+         "p": asset.property_id},  # FR-44: the visit belongs to the asset's property
     ).scalar_one()
     added = conn.execute(text(
         "INSERT INTO maintenance_visits (asset_id, due_date, complaint_id) VALUES (:a, :d, :c) "

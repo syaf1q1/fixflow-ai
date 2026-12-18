@@ -34,6 +34,8 @@ def clean(conn):
         conn.execute(text(f"DELETE FROM {table} WHERE complaint_id IN ({mine})"), {"t": RESIDENT})
     conn.execute(text(f"DELETE FROM complaints WHERE id IN ({mine})"), {"t": RESIDENT})
     conn.execute(text("DELETE FROM residents WHERE telegram_user_id = :t"), {"t": RESIDENT})
+    conn.execute(text("DELETE FROM property_access WHERE staff_id IN (SELECT id FROM staff_users WHERE email LIKE :d)"),
+                 {"d": "%" + DOMAIN})
     conn.execute(text("DELETE FROM staff_users WHERE email LIKE :d"), {"d": "%" + DOMAIN})
     conn.execute(text("DELETE FROM contractor_companies WHERE name = :n"), {"n": COMPANY})
 
@@ -52,6 +54,10 @@ def world():
                                   "VALUES (:e, :p, :r, true, :c)"),
                              {"e": role + DOMAIN, "p": hash_password(PASSWORD), "r": role,
                               "c": company if role == "contractor" else None})
+            # staff and the JMB admin work in Residensi; the test company serves it (an admin sees only their property)
+            conn.execute(text("INSERT INTO property_access (staff_id, property_id) SELECT id, 1 FROM staff_users "
+                              "WHERE email IN (:s, :a)"), {"s": "staff" + DOMAIN, "a": "admin" + DOMAIN})
+            conn.execute(text("INSERT INTO company_properties (company_id, property_id) VALUES (:c, 1)"), {"c": company})
             # 200 normal tickets reported in the last 200 minutes, one every minute (newest first)...
             conn.execute(text(
                 "INSERT INTO complaints (resident_id, text, status, urgency, complaint_type, route, location, created_at) "

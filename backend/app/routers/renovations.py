@@ -2,7 +2,7 @@
 
 The owner's own contractor gets no login: the JMB only gives a permit, checks the house rules and records the deposit.
 Steps: waiting_approval -> approved (permit number) or rejected; approved -> completed (common areas inspected)
--> deposit_refunded. The deposit is paid at the office: FixFlow only records "paid: yes/no" (no payments here).
+-> deposit_refunded. The deposit is paid at the office: HuniOne only records "paid: yes/no" (no payments here).
 Resident text is returned as plain text; the website shows it with {{ }} only (never v-html).
 """
 
@@ -20,9 +20,11 @@ from sqlalchemy import Connection, text
 from app.ai.renovation_summary import summarise
 from app.audit import audit
 from app.bot.handlers import MESSAGES, renovation_no
+from app.bot.resident_language import for_resident
 from app.bot.telegram_api import send_message
 from app.db import get_db, get_engine
 from app.paging import PageArg, SizeArg, answer, window
+from app.properties import access_by, current_property
 from app.deps import CurrentUser, require_roles
 
 logger = logging.getLogger(__name__)
@@ -30,7 +32,12 @@ MALAYSIA_TIME = timezone(timedelta(hours=8))
 
 staff_only = require_roles("staff", "admin")
 # Every route in this file is for staff and admins only (checked on the server, NFR-01).
-router = APIRouter(prefix="/renovations", tags=["renovations"], dependencies=[Depends(staff_only)])
+router = APIRouter(prefix="/renovations", tags=["renovations"], dependencies=[
+    Depends(staff_only),
+    # FR-44: an application of another property looks like it does not exist
+    Depends(access_by("application_id", "SELECT u.property_id FROM renovation_applications a "
+                                        "JOIN units u ON u.id = a.unit_id WHERE a.id = :i")),
+])
 
 Status = Literal["waiting_approval", "approved", "rejected", "completed", "deposit_refunded"]
 # RN-000008 (application), PMT-000008 (permit) or just 8
@@ -90,9 +97,10 @@ def list_applications(
     page_size: int = SizeArg,
     conn: Connection = Depends(get_db),
     user: CurrentUser = Depends(staff_only),
+    property_id: int = Depends(current_property),
 ) -> Any:
     """Applications waiting for approval first, then by start date. The owner's details are viewed: audited."""
-    where, params = ["true"], window(page, page_size, RENOVATIONS_LIMIT)
+    where, params = ["u.property_id = :property"], {**window(page, page_size, RENOVATIONS_LIMIT), "property": property_id}
     if status:
         where.append("a.status = :status")
         params["status"] = status
@@ -111,14 +119,15 @@ def list_applications(
 
 
 @router.get("/permit/{number}")
-def check_permit(number: str, conn: Connection = Depends(get_db), user: CurrentUser = Depends(staff_only)) -> dict:
+def check_permit(number: str, conn: Connection = Depends(get_db), user: CurrentUser = Depends(staff_only),
+                 property_id: int = Depends(current_property)) -> dict:
     """Guardhouse check (Rule 1.4): may this contractor work today? Only approved permits can be found."""
     found = re.match(r"^\s*(?:PMT)?-?0*(\d{1,9})\s*$", number, re.IGNORECASE)
     row = None
     if found:
         row = conn.execute(
-            text(_LIST_SQL.format(where="a.permit_no = :p")),
-            {"p": permit_no(int(found.group(1))), "limit": 1, "offset": 0},
+            text(_LIST_SQL.format(where="a.permit_no = :p AND u.property_id = :property")),  # FR-44
+            {"p": permit_no(int(found.group(1))), "limit": 1, "offset": 0, "property": property_id},
         ).mappings().first()
     audit(conn, user.role, user.id, "check_permit", f"permit:{number[:20]}")
     if row is None:
@@ -165,7 +174,7 @@ class SentOut(BaseModel):
 async def _tell(chat_id: int, message: str, number: str) -> bool:
     """The action is already saved, so a Telegram error only means "not delivered"."""
     try:
-        await send_message(chat_id, message)
+        await send_message(chat_id, await for_resident(chat_id, message))  # FR-51: + Mandarin/Tamil copy
         return True
     except httpx.HTTPError as error:
         logger.warning("Message for %s not sent: %s", number, type(error).__name__)
@@ -233,7 +242,7 @@ def _deposit(application_id: int, user: CurrentUser, paid: bool) -> None:
 
 @router.post("/{application_id}/deposit")
 async def update_deposit(application_id: int, body: DepositIn, user: CurrentUser = Depends(staff_only)) -> dict:
-    """Mark the RM 1,000 deposit paid at the office (Rule 1.3). No money moves through FixFlow."""
+    """Mark the RM 1,000 deposit paid at the office (Rule 1.3). No money moves through HuniOne."""
     await run_in_threadpool(_deposit, application_id, user, body.paid)
     return {"number": renovation_no(application_id), "deposit_paid": body.paid}
 

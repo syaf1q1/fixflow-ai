@@ -11,8 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.ai.tracing import flush as flush_traces
 from app.config import load_settings
 from app.job_reminders import check_minutes, reminder_loop
-from app.routers import (audit_log, auth, bookings, complaints, fees, jobs, maintenance, office, renovations, stats, telegram,
-                         users, water)
+from app.routers import (announcements, audit_log, auth, bookings, complaints, fees, holidays, jobs, maintenance,
+                         management, notifications, office, properties, renovations, residents, stats, telegram,
+                         test_telegram, users, water)
 
 
 @asynccontextmanager
@@ -28,7 +29,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             await task
 
 
-app = FastAPI(title="FixFlow AI", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="HuniOne", version="0.1.0", lifespan=lifespan)
 
 # Only the staff website may call the API from a browser, with its login cookie.
 app.add_middleware(
@@ -52,6 +53,14 @@ app.include_router(maintenance.router)
 app.include_router(fees.router)
 app.include_router(bookings.router)
 app.include_router(water.router)
+app.include_router(properties.router)
+app.include_router(management.router)
+app.include_router(residents.router)
+app.include_router(announcements.router)
+app.include_router(holidays.router)  # FR-56
+app.include_router(notifications.router)  # FR-57
+app.include_router(test_telegram.page)  # FR-53: the Fake Telegram website, only with FAKE_TELEGRAM=on
+app.include_router(test_telegram.router)
 
 
 @app.get("/health")

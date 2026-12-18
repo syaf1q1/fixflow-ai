@@ -35,7 +35,7 @@ class Settings:
     web_base_url: str = "http://localhost:3000"
     smtp_host: str = "127.0.0.1"
     smtp_port: int = 1025
-    mail_from: str = "FixFlow AI <no-reply@fixflow.test>"
+    mail_from: str = "HuniOne <no-reply@hunione.test>"
     # Real email (optional). Empty SMTP_USER = no login, which is right for Mailpit.
     smtp_user: str = ""
     smtp_password: str = ""
@@ -47,6 +47,7 @@ class Settings:
     messages_per_minute: int = 5
     # AI (Day 3). If the AI is slower than this, the complaint goes to staff instead (FR-16).
     ai_timeout_seconds: float = 20.0
+    telegram_bot_username: str = ""  # FR-47: for the t.me link on the resident's email page
     # Price per 1 million tokens, from the OpenAI pricing page. Empty = cost not recorded.
     openai_input_usd_per_1m: float | None = None
     openai_output_usd_per_1m: float | None = None
@@ -67,12 +68,13 @@ def load_settings() -> Settings:
         web_base_url=os.getenv("WEB_BASE_URL", "http://localhost:3000").rstrip("/"),
         smtp_host=os.getenv("SMTP_HOST", "127.0.0.1"),
         smtp_port=int(os.getenv("SMTP_PORT", "1025")),
-        mail_from=os.getenv("MAIL_FROM", "FixFlow AI <no-reply@fixflow.test>"),
+        mail_from=os.getenv("MAIL_FROM", "HuniOne <no-reply@hunione.test>"),
         smtp_user=os.getenv("SMTP_USER", ""),
         smtp_password=os.getenv("SMTP_PASSWORD", ""),
         smtp_tls=os.getenv("SMTP_TLS", "false").lower() == "true",
         cookie_secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
         ai_timeout_seconds=float(os.getenv("AI_TIMEOUT_SECONDS", "20")),
+        telegram_bot_username=os.getenv("TELEGRAM_BOT_USERNAME", "").lstrip("@"),
         openai_input_usd_per_1m=_optional_float("OPENAI_INPUT_USD_PER_1M"),
         openai_output_usd_per_1m=_optional_float("OPENAI_OUTPUT_USD_PER_1M"),
         openai_embedding_model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),

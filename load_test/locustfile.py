@@ -1,4 +1,4 @@
-"""Load test (Day 6, NFR-08). How many residents and staff can FixFlow serve at the same time?
+"""Load test (Day 6, NFR-08). How many residents and staff can HuniOne serve at the same time?
 
 Never run this against the real Telegram or OpenAI: start the backend with the fake services (docs/TESTING.md, 3).
 

@@ -1,2 +1,2 @@
-# Only for the load test (not needed to run FixFlow). Already installed in the fixflow environment.
+# Only for the load test (not needed to run HuniOne). Already installed in the fixflow environment.
 locust==2.48.0

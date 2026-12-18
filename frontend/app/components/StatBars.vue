@@ -37,6 +37,6 @@ function share(count: number): string {
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track { height: 12px; }
 .fill { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 0 4px 4px 0; }
-.value { text-align: right; font-weight: 650; }
+.value { text-align: right; font-weight: 500; }
 .value small { color: var(--muted); font-weight: 500; margin-left: 4px; }
 </style>
